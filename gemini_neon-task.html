@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>登龍門 — ASCENSION (15s Animation)</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #060913;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: pointer;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const DURATION = 15.0;
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  let W = 1280;
+  let H = 720;
+  let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  // Procedural Washi Paper Grain Texture
+  const paperCanvas = document.createElement('canvas');
+  paperCanvas.width = 256;
+  paperCanvas.height = 256;
+  const pCtx = paperCanvas.getContext('2d');
+  let paperPattern = null;
+
+  function buildPaperTexture() {
+    const img = pCtx.createImageData(256, 256);
+    const d = img.data;
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < d.length; i += 4) {
+      const v = 115 + Math.floor(rand() * 34);
+      d[i] = v + 4;
+      d[i + 1] = v + 2;
+      d[i + 2] = v - 4;
+      d[i + 3] = 24;
+    }
+    pCtx.putImageData(img, 0, 0);
+    // Subtle paper fibers
+    pCtx.strokeStyle = 'rgba(255,248,230,0.06)';
+    pCtx.lineWidth = 0.7;
+    for (let i = 0; i < 65; i++) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const len = 8 + rand() * 22;
+      const ang = rand() * Math.PI * 2;
+      pCtx.beginPath();
+      pCtx.moveTo(x, y);
+      pCtx.quadraticCurveTo(
+        x + Math.cos(ang + 0.3) * len * 0.5,
+        y + Math.sin(ang + 0.3) * len * 0.5,
+        x + Math.cos(ang) * len,
+        y + Math.sin(ang) * len
+      );
+      pCtx.stroke();
+    }
+    paperPattern = ctx.createPattern(paperCanvas, 'repeat');
+  }
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  buildPaperTexture();
+  resize();
+
+  // Math & Easing helpers
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+  const smoothstep = (a, b, v) => {
+    const t = invLerp(a, b, v);
+    return t * t * (3 - 2 * t);
+  };
+  const easeOutCubic = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeInCubic = t => Math.pow(clamp(t, 0, 1), 3);
+  const easeInOutCubic = t => {
+    t = clamp(t, 0, 1);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  };
+  const easeOutExpo = t => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(t, 0, 1)));
+  const easeOutBack = t => {
+    t = clamp(t, 0, 1);
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  // Deterministic pseudo-random generator
+  function mulberry32(a) {
+    return function() {
+      let t = (a += 0x6d2b79f5);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // World coordinate system:
+  // Center X = 0, Water basin surface = +500, Waterfall crest = -260, Moon center = (0, -340)
+  // Scaled dynamically to viewport via baseScale = min(W/1280, H/720)
+  function getBaseScale() {
+    return Math.min(W / 1280, H / 720);
+  }
+
+  // Static Stars & Clouds & Mountains data
+  const rng = mulberry32(20261226);
+
+  const stars = Array.from({ length: 130 }, () => ({
+    x: (rng() - 0.5) * 2400,
+    y: -1150 + rng() * 1100,
+    r: 0.6 + rng() * 1.9,
+    phase: rng() * Math.PI * 2,
+    speed: 1.5 + rng() * 3.0,
+    gold: rng() > 0.72
+  }));
+
+  const waterfallRibbons = Array.from({ length: 34 }, (_, i) => ({
+    x: (rng() - 0.5) * 250,
+    w: 4 + rng() * 22,
+    speed: 480 + rng() * 520,
+    offset: rng() * 1000,
+    alpha: 0.12 + rng() * 0.28,
+    tint: i % 5 === 0 ? 'gold' : (i % 2 === 0 ? 'foam' : 'jade')
+  }));
+
+  const mistPuffs = Array.from({ length: 24 }, () => ({
+    x: (rng() - 0.5) * 420,
+    y: 440 + (rng() - 0.5) * 90,
+    r: 45 + rng() * 90,
+    phase: rng() * Math.PI * 2,
+    speed: 0.4 + rng() * 0.8
+  }));
+
+  // Climax frozen droplets (spawned around crest at 6.8s)
+  const crestDroplets = Array.from({ length: 140 }, () => {
+    const ang = -Math.PI * 0.92 + rng() * Math.PI * 0.84;
+    const spd = 120 + rng() * 520;
+    return {
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd - 90,
+      r: 1.8 + rng() * 6.5,
+      gold: rng() > 0.68,
+      sparkle: rng() * Math.PI * 2
+    };
+  });
+
+  // Impact ink splatters
+  const inkSplatters = Array.from({ length: 85 }, () => {
+    const ang = rng() * Math.PI * 2;
+    const spd = 220 + rng() * 980;
+    return {
+      ang,
+      spd,
+      size: 3 + rng() * 16,
+      stretch: 1.5 + rng() * 4.5,
+      isGold: rng() > 0.55,
+      isVermilion: rng() > 0.78
+    };
+  });
+
+  // Ambient embers & petals
+  const embers = Array.from({ length: 95 }, () => ({
+    x: (rng() - 0.5) * 1800,
+    y: -850 + rng() * 1450,
+    r: 1.2 + rng() * 3.8,
+    vy: -18 - rng() * 48,
+    drift: 0.6 + rng() * 1.6,
+    phase: rng() * Math.PI * 2,
+    hue: rng() > 0.45 ? 'gold' : 'vermilion'
+  }));
+
+  // Dynamic simulation state (reset on loop)
+  let simTime = 0;
+  let lastNow = performance.now();
+  let paused = false;
+
+  // Articulated creature spine (supports smooth morph from Koi -> Dragon)
+  const MAX_SEGS = 54;
+  const spine = [];
+  const trailParticles = [];
+  const splashParticles = [];
+  const lightningBolts = [];
+
+  function resetSimulation() {
+    spine.length = 0;
+    for (let i = 0; i < MAX_SEGS; i++) {
+      spine.push({ x: -240 - i * 8, y: 510 + Math.sin(i * 0.3) * 8, angle: 0 });
+    }
+    trailParticles.length = 0;
+    splashParticles.length = 0;
+    lightningBolts.length = 0;
+  }
+  resetSimulation();
+
+  // Compute creature head target position, speed, and morph state at time t
+  function getCreatureTarget(t) {
+    // Act I: 0.0 - 3.5s: Graceful swimming in moonlit basin
+    if (t < 3.5) {
+      const p = t / 3.5;
+      const x = -280 + p * 310 + Math.sin(t * 2.1) * 35;
+      const y = 515 + Math.sin(t * 1.7 + 0.6) * 26 - smoothstep(2.6, 3.5, t) * 20;
+      return { x, y, morph: 0, energy: smoothstep(2.5, 3.5, t) * 0.35, swimFreq: 5.5, swimAmp: 9 };
+    }
+    // Act II-A: 3.5 - 4.65s: Anticipation — dive & coil like a spring
+    if (t < 4.65) {
+      const p = invLerp(3.5, 4.65, t);
+      const coil = easeInOutCubic(p);
+      // Sweeps down and curves tightly under the waterfall base
+      const ang = lerp(-0.2, Math.PI * 1.15, coil);
+      const rad = lerp(75, 42, coil);
+      const cx = lerp(30, 0, coil);
+      const cy = lerp(520, 565, coil);
+      const x = cx + Math.cos(ang) * rad;
+      const y = cy + Math.sin(ang) * rad * 0.65;
+      return { x, y, morph: 0, energy: 0.35 + coil * 0.55, swimFreq: 9 + coil * 8, swimAmp: 12 };
+    }
+    // Act II-B: 4.65 - 6.8s: Explosive ascent up the waterfall!
+    if (t < 6.8) {
+      const p = invLerp(4.65, 6.8, t);
+      // Fast surge with fierce S-weaving against the current
+      const climb = Math.pow(p, 1.18);
+      const weaveAmp = lerp(85, 22, p);
+      const x = Math.sin(p * Math.PI * 3.5) * weaveAmp;
+      const y = lerp(545, -245, climb);
+      return { x, y, morph: 0, energy: 0.9 + p * 0.1, swimFreq: 18 + p * 8, swimAmp: 14 };
+    }
+    // Act III-A: 6.8 - 7.45s: Bullet-time breach in front of the moon!
+    if (t < 7.45) {
+      const p = invLerp(6.8, 7.45, t);
+      // Dramatic deceleration at apex (bullet-time suspension)
+      const slow = easeOutCubic(p);
+      const x = lerp(8, 0, slow);
+      const y = lerp(-245, -355, slow);
+      return { x, y, morph: smoothstep(7.25, 7.45, t) * 0.15, energy: 1.0, swimFreq: 3.0, swimAmp: 5 };
+    }
+    // Act III-B: 7.45 - 10.2s: Impact & Dragon Awakening — coiling around the Moon!
+    if (t < 10.2) {
+      const p = invLerp(7.45, 10.2, t);
+      const morph = easeOutExpo(invLerp(7.45, 8.35, t));
+      // Grand spiral around the moon center (0, -340)
+      const theta = -Math.PI * 0.5 + easeInOutCubic(p) * Math.PI * 2.15;
+      const rx = lerp(45, 290, easeOutCubic(p));
+      const ry = lerp(35, 195, easeOutCubic(p));
+      const x = Math.cos(theta) * rx;
+      const y = -340 + Math.sin(theta) * ry;
+      return { x, y, morph, energy: 1.0, swimFreq: 8.5, swimAmp: 16 };
+    }
+    // Act IV: 10.2 - 15.0s: Celestial Dragon figure-eight flight & ascent into starlight
+    const p = invLerp(10.2, 15.0, t);
+    const ep = easeInOutCubic(p);
+    // Sweeping wide arc across the starry sky, rising softly into the heavens
+    const theta = lerp(0.15 * Math.PI, 1.55 * Math.PI, ep);
+    const x = Math.sin(theta * 1.4) * lerp(360, 480, p) + p * 120;
+    const y = -340 - p * 340 + Math.sin(theta * 2.2) * 110;
+    return { x, y, morph: 1.0, energy: 1.0 - smoothstep(12.6, 14.5, t) * 0.7, swimFreq: 5.5, swimAmp: 13 };
+  }
+
+  // Update articulated spine with smooth kinematics
+  function updateSpine(dt, t) {
+    const target = getCreatureTarget(t);
+
+    // Bullet-time factor for fluid motion
+    const timeScale = (t >= 6.8 && t < 7.45) ? 0.22 : 1.0;
+    const effDt = dt * timeScale;
+
+    // Head follows target smoothly
+    const head = spine[0];
+    const follow = 1 - Math.exp(-26 * dt);
+    head.x = lerp(head.x, target.x, follow);
+    head.y = lerp(head.y, target.y, follow);
+
+    // Segment length grows smoothly when morphing from Koi -> Dragon
+    const segLen = lerp(7.8, 12.6, target.morph);
+
+    for (let i = 1; i < MAX_SEGS; i++) {
+      const prev = spine[i - 1];
+      const curr = spine[i];
+      const dx = curr.x - prev.x;
+      const dy = curr.y - prev.y;
+      const dist = Math.hypot(dx, dy) || 0.001;
+      const nx = dx / dist;
+      const ny = dy / dist;
+
+      // Keep exact segment spacing
+      curr.x = prev.x + nx * segLen;
+      curr.y = prev.y + ny * segLen;
+
+      // Add organic swimming undulation perpendicular to spine
+      const wave = Math.sin(t * target.swimFreq - i * 0.42) * target.swimAmp * (i / MAX_SEGS) * effDt * 4.2;
+      curr.x += -ny * wave;
+      curr.y += nx * wave;
+
+      curr.angle = Math.atan2(prev.y - curr.y, prev.x - curr.x);
+    }
+    spine[0].angle = spine[1].angle;
+
+    // Emit dynamic trail particles (gold dust, crimson sparks, water foam)
+    if (t > 0.3 && t < 13.8) {
+      const rate = (t >= 4.65 && t <= 10.5) ? 4 : 1;
+      for (let k = 0; k < rate; k++) {
+        if (Math.random() < (t >= 6.8 && t < 7.45 ? 0.25 : 0.85)) {
+          const segIdx = Math.floor(Math.random() * (target.morph > 0.5 ? 42 : 22));
+          const s = spine[segIdx];
+          const spread = lerp(12, 26, target.morph);
+          trailParticles.push({
+            x: s.x + (Math.random() - 0.5) * spread,
+            y: s.y + (Math.random() - 0.5) * spread,
+            vx: (Math.random() - 0.5) * 45,
+            vy: (t >= 4.65 && t < 6.8 ? 110 + Math.random() * 140 : -15 - Math.random() * 35),
+            r: 1.5 + Math.random() * (target.morph > 0.5 ? 4.5 : 3.2),
+            life: 1.0,
+            decay: 0.65 + Math.random() * 0.9,
+            type: Math.random() > 0.42 ? 'gold' : (Math.random() > 0.4 ? 'vermilion' : 'ink')
+          });
+        }
+      }
+    }
+
+    // Emit waterfall splash during ascent
+    if (t >= 4.5 && t <= 6.85) {
+      for (let k = 0; k < 3; k++) {
+        const s = spine[Math.floor(Math.random() * 12)];
+        const side = Math.random() > 0.5 ? 1 : -1;
+        splashParticles.push({
+          x: s.x + side * (10 + Math.random() * 18),
+          y: s.y + (Math.random() - 0.5) * 14,
+          vx: side * (50 + Math.random() * 170),
+          vy: -40 + Math.random() * 160,
+          r: 2 + Math.random() * 5.5,
+          life: 1.0,
+          decay: 1.1 + Math.random() * 1.1
+        });
+      }
+    }
+
+    // Spawn lightning bolts around transformation (7.35s - 9.0s)
+    if (t >= 7.35 && t <= 9.0 && Math.random() < 0.42) {
+      const origin = spine[Math.floor(Math.random() * 18)];
+      const ang = Math.random() * Math.PI * 2;
+      const pts = [{ x: origin.x, y: origin.y }];
+      let cx = origin.x;
+      let cy = origin.y;
+      const steps = 6 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < steps; i++) {
+        const a = ang + (Math.random() - 0.5) * 1.3;
+        const len = 24 + Math.random() * 44;
+        cx += Math.cos(a) * len;
+        cy += Math.sin(a) * len;
+        pts.push({ x: cx, y: cy });
+      }
+      lightningBolts.push({ pts, life: 1.0, width: 1.5 + Math.random() * 2.5 });
+    }
+
+    // Update particles
+    for (let i = trailParticles.length - 1; i >= 0; i--) {
+      const p = trailParticles[i];
+      p.x += p.vx * effDt;
+      p.y += p.vy * effDt;
+      p.life -= p.decay * effDt;
+      if (p.life <= 0) trailParticles.splice(i, 1);
+    }
+    for (let i = splashParticles.length - 1; i >= 0; i--) {
+      const p = splashParticles[i];
+      p.x += p.vx * effDt;
+      p.y += p.vy * effDt;
+      p.vy += 320 * effDt;
+      p.life -= p.decay * effDt;
+      if (p.life <= 0) splashParticles.splice(i, 1);
+    }
+    for (let i = lightningBolts.length - 1; i >= 0; i--) {
+      lightningBolts[i].life -= dt * 5.2;
+      if (lightningBolts[i].life <= 0) lightningBolts.splice(i, 1);
+    }
+
+    return target;
+  }
+
+  // Camera Choreography (returns world center x, y, zoom, shakeX, shakeY)
+  function getCamera(t) {
+    let x = 0;
+    let y = 410;
+    let zoom = 1.0;
+    let trauma = 0;
+
+    if (t < 3.5) {
+      // Gentle descent from moonlit sky down to the basin
+      const p = easeInOutCubic(t / 3.5);
+      x = lerp(-40, -10, p);
+      y = lerp(240, 445, p);
+      zoom = lerp(0.92, 1.08, p);
+    } else if (t < 4.65) {
+      // Push in slightly during the coil (tension)
+      const p = easeInOutCubic(invLerp(3.5, 4.65, t));
+      x = lerp(-10, 0, p);
+      y = lerp(445, 485, p);
+      zoom = lerp(1.08, 1.24, p);
+      trauma = p * 0.12;
+    } else if (t < 6.8) {
+      // Fast upward tracking shot along the waterfall
+      const p = invLerp(4.65, 6.8, t);
+      const climb = Math.pow(p, 1.15);
+      x = Math.sin(p * Math.PI * 2.5) * 18;
+      y = lerp(485, -240, climb);
+      zoom = lerp(1.24, 1.38, smoothstep(0.6, 1.0, p));
+      trauma = 0.22 + p * 0.18;
+    } else if (t < 7.45) {
+      // Bullet-time framing at the crest against the giant moon
+      const p = easeOutCubic(invLerp(6.8, 7.45, t));
+      x = 0;
+      y = lerp(-240, -345, p);
+      zoom = lerp(1.38, 1.52, p);
+      trauma = 0.03;
+    } else if (t < 10.2) {
+      // Explosive pull-back on impact, revealing the Dragon coiling around the Moon!
+      const p = invLerp(7.45, 10.2, t);
+      x = 0;
+      y = lerp(-345, -340, easeOutCubic(p));
+      zoom = lerp(1.52, 0.86, easeOutExpo(invLerp(7.45, 8.6, t)));
+      if (t < 8.35) {
+        trauma = Math.pow(1 - invLerp(7.45, 8.35, t), 1.8) * 1.0;
+      }
+    } else {
+      // Wide majestic celestial view, gently settling
+      const p = easeInOutCubic(invLerp(10.2, 15.0, t));
+      x = lerp(0, 20, p);
+      y = lerp(-340, -370, p);
+      zoom = lerp(0.86, 0.78, p);
+    }
+
+    const shakeMag = trauma * trauma * 26;
+    const shakeX = (Math.sin(t * 73.1) + Math.cos(t * 119.3)) * 0.5 * shakeMag;
+    const shakeY = (Math.cos(t * 89.7) + Math.sin(t * 131.9)) * 0.5 * shakeMag;
+
+    return { x, y, zoom, shakeX, shakeY };
+  }
+
+  // Drawing functions
+  function drawSkyAndMoon(t, cam) {
+    // Deep indigo-to-midnight gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    const climaxGlow = Math.exp(-Math.pow((t - 7.8) / 1.4, 2));
+    grad.addColorStop(0, climaxGlow > 0.2 ? '#12152a' : '#050814');
+    grad.addColorStop(0.55, '#0b152c');
+    grad.addColorStop(1, '#10223b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle crimson-gold aurora during climax
+    if (climaxGlow > 0.02) {
+      const ag = ctx.createRadialGradient(W * 0.5, H * 0.45, 20, W * 0.5, H * 0.45, Math.max(W, H) * 0.7);
+      ag.addColorStop(0, `rgba(255, 110, 48, ${0.24 * climaxGlow})`);
+      ag.addColorStop(0.45, `rgba(210, 52, 42, ${0.12 * climaxGlow})`);
+      ag.addColorStop(1, 'rgba(10, 18, 36, 0)');
+      ctx.fillStyle = ag;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function drawWorldBackground(t) {
+    // Stars (world space)
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      const twinkle = 0.45 + 0.55 * Math.sin(t * s.speed + s.phase);
+      ctx.fillStyle = s.gold
+        ? `rgba(255, 226, 150, ${twinkle * 0.85})`
+        : `rgba(210, 232, 255, ${twinkle * 0.75})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Colossal Full Moon at (0, -340)
+    const moonX = 0;
+    const moonY = -340;
+    const moonR = 165;
+    const moonPulse = 1 + 0.08 * Math.exp(-Math.pow((t - 7.6) / 0.8, 2));
+
+    // Moon outer halo
+    const halo = ctx.createRadialGradient(moonX, moonY, moonR * 0.5, moonX, moonY, moonR * 3.2 * moonPulse);
+    halo.addColorStop(0, 'rgba(255, 238, 190, 0.32)');
+    halo.addColorStop(0.35, 'rgba(245, 185, 105, 0.12)');
+    halo.addColorStop(1, 'rgba(15, 28, 56, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, moonR * 3.2 * moonPulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Moon disc
+    const moonGrad = ctx.createRadialGradient(moonX - 30, moonY - 30, 15, moonX, moonY, moonR * moonPulse);
+    moonGrad.addColorStop(0, '#fffdf4');
+    moonGrad.addColorStop(0.75, '#f8e6be');
+    moonGrad.addColorStop(1, '#e8be78');
+    ctx.fillStyle = moonGrad;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, moonR * moonPulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle sumi-e ink cloud bands drifting across the moon
+    ctx.save();
+    const cloudDrift = t * 14;
+    ctx.fillStyle = 'rgba(11, 20, 42, 0.42)';
+    for (let i = 0; i < 3; i++) {
+      const cx = -320 + i * 280 + ((cloudDrift * (0.6 + i * 0.2)) % 640) - 200;
+      const cy = -410 + i * 95;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 190, 18 + i * 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Distant Sumi-e Mountain Silhouettes
+    drawMountainLayer(-1200, 260, 2400, 220, '#091225', 0.9, 1);
+    drawMountainLayer(-1200, 350, 2400, 190, '#060c1a', 0.95, 2);
+
+    // Towering Cliff Gorge flanking the Waterfall
+    ctx.fillStyle = '#050914';
+    // Left cliff
+    ctx.beginPath();
+    ctx.moveTo(-1200, -290);
+    ctx.lineTo(-145, -265);
+    ctx.lineTo(-125, -180);
+    ctx.lineTo(-155, -20);
+    ctx.lineTo(-132, 190);
+    ctx.lineTo(-175, 490);
+    ctx.lineTo(-1200, 560);
+    ctx.closePath();
+    ctx.fill();
+
+    // Right cliff
+    ctx.beginPath();
+    ctx.moveTo(1200, -290);
+    ctx.lineTo(145, -265);
+    ctx.lineTo(128, -170);
+    ctx.lineTo(158, 10);
+    ctx.lineTo(135, 210);
+    ctx.lineTo(180, 490);
+    ctx.lineTo(1200, 560);
+    ctx.closePath();
+    ctx.fill();
+
+    // Rim light on cliff edges from moon & waterfall
+    ctx.strokeStyle = 'rgba(145, 195, 235, 0.22)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-145, -265);
+    ctx.lineTo(-125, -180);
+    ctx.lineTo(-155, -20);
+    ctx.lineTo(-132, 190);
+    ctx.lineTo(-175, 490);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(145, -265);
+    ctx.lineTo(128, -170);
+    ctx.lineTo(158, 10);
+    ctx.lineTo(135, 210);
+    ctx.lineTo(180, 490);
+    ctx.stroke();
+
+    // Vermilion Torii Gate (Dragon Gate) crowning the waterfall crest!
+    drawToriiGate(t);
+
+    // The Roaring Waterfall (-260 to +490)
+    drawWaterfall(t);
+  }
+
+  function drawMountainLayer(x0, baseY, width, amp, color, alpha, seedIdx) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x0, baseY + 450);
+    const steps = 40;
+    for (let i = 0; i <= steps; i++) {
+      const px = x0 + (width * i) / steps;
+      const n =
+        Math.sin(i * 0.45 + seedIdx * 2.1) * amp * 0.55 +
+        Math.sin(i * 1.15 + seedIdx * 4.3) * amp * 0.28 +
+        Math.cos(i * 0.22 + seedIdx) * amp * 0.35;
+      ctx.lineTo(px, baseY - Math.abs(n));
+    }
+    ctx.lineTo(x0 + width, baseY + 450);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawToriiGate(t) {
+    // Manifests more radiantly as the Koi approaches and breaches the gate
+    const glow = smoothstep(5.8, 7.5, t) * (1 - smoothstep(10.5, 14.2, t) * 0.5);
+    const yBase = -255;
+
+    ctx.save();
+    // Subtle glowing aura behind Torii during climax
+    if (glow > 0.05) {
+      const tg = ctx.createRadialGradient(0, yBase - 85, 15, 0, yBase - 85, 210);
+      tg.addColorStop(0, `rgba(255, 195, 95, ${0.32 * glow})`);
+      tg.addColorStop(0.5, `rgba(225, 55, 40, ${0.15 * glow})`);
+      tg.addColorStop(1, 'rgba(225, 55, 40, 0)');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.arc(0, yBase - 85, 210, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const col = glow > 0.2 ? '#c92a22' : '#4a1719';
+    ctx.fillStyle = col;
+
+    // Pillars (Hashira)
+    ctx.fillRect(-132, yBase - 160, 16, 175);
+    ctx.fillRect(116, yBase - 160, 16, 175);
+
+    // Lower tie beam (Nuki)
+    ctx.fillRect(-162, yBase - 122, 324, 13);
+
+    // Upper curved lintel (Kasagi)
+    ctx.beginPath();
+    ctx.moveTo(-188, yBase - 168);
+    ctx.quadraticCurveTo(0, yBase - 148, 188, yBase - 168);
+    ctx.lineTo(176, yBase - 148);
+    ctx.quadraticCurveTo(0, yBase - 134, -176, yBase - 148);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dark cap on Kasagi
+    ctx.fillStyle = '#090b12';
+    ctx.beginPath();
+    ctx.moveTo(-192, yBase - 172);
+    ctx.quadraticCurveTo(0, yBase - 152, 192, yBase - 172);
+    ctx.lineTo(188, yBase - 165);
+    ctx.quadraticCurveTo(0, yBase - 146, -188, yBase - 165);
+    ctx.closePath();
+    ctx.fill();
+
+    // Center tablet (Gakuzuka)
+    ctx.fillStyle = '#121520';
+    ctx.fillRect(-10, yBase - 146, 20, 34);
+    if (glow > 0.1) {
+      ctx.strokeStyle = `rgba(255, 215, 120, ${0.85 * glow})`;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-10, yBase - 146, 20, 34);
+    }
+    ctx.restore();
+  }
+
+  function drawWaterfall(t) {
+    const topY = -260;
+    const botY = 490;
+    const h = botY - topY;
+
+    // Base waterfall body
+    const wfGrad = ctx.createLinearGradient(0, topY, 0, botY);
+    wfGrad.addColorStop(0, 'rgba(135, 205, 235, 0.55)');
+    wfGrad.addColorStop(0.25, 'rgba(42, 108, 152, 0.42)');
+    wfGrad.addColorStop(0.85, 'rgba(26, 78, 122, 0.48)');
+    wfGrad.addColorStop(1, 'rgba(185, 230, 248, 0.72)');
+    ctx.fillStyle = wfGrad;
+    ctx.fillRect(-130, topY, 260, h);
+
+    // Bullet-time slows the waterfall too!
+    const wfPhase = (t >= 6.8 && t < 7.45)
+      ? 6.8 + (t - 6.8) * 0.15
+      : (t >= 7.45 ? 6.9 + (t - 7.45) : t);
+
+    // Scrolling cascading ribbons
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-132, topY, 264, h);
+    ctx.clip();
+
+    for (let i = 0; i < waterfallRibbons.length; i++) {
+      const r = waterfallRibbons[i];
+      const scroll = (wfPhase * r.speed + r.offset) % (h + 260);
+      const ry = topY - 220 + scroll;
+      const len = 130 + (i % 5) * 45;
+
+      if (r.tint === 'gold') {
+        ctx.fillStyle = `rgba(255, 230, 165, ${r.alpha * 0.75})`;
+      } else if (r.tint === 'foam') {
+        ctx.fillStyle = `rgba(225, 246, 255, ${r.alpha})`;
+      } else {
+        ctx.fillStyle = `rgba(72, 165, 205, ${r.alpha})`;
+      }
+
+      ctx.beginPath();
+      ctx.roundRect(r.x - r.w * 0.5, ry, r.w, len, r.w * 0.5);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Crest foam arc
+    const crestGrad = ctx.createRadialGradient(0, topY, 10, 0, topY, 150);
+    crestGrad.addColorStop(0, 'rgba(240, 250, 255, 0.8)');
+    crestGrad.addColorStop(0.6, 'rgba(150, 215, 240, 0.35)');
+    crestGrad.addColorStop(1, 'rgba(150, 215, 240, 0)');
+    ctx.fillStyle = crestGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, topY + 6, 145, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Base mist puffs
+    for (let i = 0; i < mistPuffs.length; i++) {
+      const m = mistPuffs[i];
+      const mx = m.x + Math.sin(wfPhase * m.speed + m.phase) * 28;
+      const my = m.y + Math.cos(wfPhase * m.speed * 0.7 + m.phase) * 10;
+      const mg = ctx.createRadialGradient(mx, my, 4, mx, my, m.r);
+      mg.addColorStop(0, 'rgba(205, 235, 250, 0.22)');
+      mg.addColorStop(1, 'rgba(205, 235, 250, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawWaterBasin(t) {
+    const surfY = 485;
+    // Deep reflective basin
+    const bGrad = ctx.createLinearGradient(0, surfY, 0, surfY + 340);
+    bGrad.addColorStop(0, 'rgba(11, 28, 54, 0.92)');
+    bGrad.addColorStop(0.5, 'rgba(6, 15, 32, 0.97)');
+    bGrad.addColorStop(1, '#040812');
+    ctx.fillStyle = bGrad;
+    ctx.fillRect(-1400, surfY, 2800, 420);
+
+    // Moon reflection shimmer on water
+    ctx.save();
+    for (let i = 0; i < 16; i++) {
+      const y = surfY + 12 + i * 11;
+      const w = Math.max(12, 125 - i * 5.5 + Math.sin(t * 2.8 + i * 0.9) * 18);
+      ctx.fillStyle = `rgba(255, 232, 175, ${0.18 - i * 0.009})`;
+      ctx.fillRect(-w * 0.5 + Math.sin(t * 1.9 + i) * 8, y, w, 2.2);
+    }
+    ctx.restore();
+
+    // Act I: Falling golden water drop at t = 2.0s -> hits surface at t = 2.6s
+    if (t >= 1.9 && t < 2.62) {
+      const p = easeInCubic(invLerp(1.9, 2.6, t));
+      const dy = lerp(180, surfY + 18, p);
+      ctx.fillStyle = '#ffe8a8';
+      ctx.beginPath();
+      ctx.ellipse(-20, dy, 3.2, 7.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Concentric golden ripples from the drop (2.6s - 4.4s)
+    if (t >= 2.6 && t < 4.5) {
+      const p = invLerp(2.6, 4.5, t);
+      for (let k = 0; k < 3; k++) {
+        const rp = clamp(p - k * 0.14, 0, 1);
+        if (rp <= 0) continue;
+        const rad = easeOutCubic(rp) * 240;
+        ctx.strokeStyle = `rgba(255, 224, 145, ${(1 - rp) * 0.72})`;
+        ctx.lineWidth = Math.max(0.5, (1 - rp) * 2.6);
+        ctx.beginPath();
+        ctx.ellipse(-20, surfY + 18, rad, rad * 0.24, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Launch shockwave ripple at 4.65s
+    if (t >= 4.65 && t < 6.2) {
+      const p = invLerp(4.65, 6.2, t);
+      const rad = easeOutExpo(p) * 380;
+      ctx.strokeStyle = `rgba(255, 190, 110, ${(1 - p) * 0.85})`;
+      ctx.lineWidth = Math.max(0.5, (1 - p) * 4.5);
+      ctx.beginPath();
+      ctx.ellipse(0, surfY + 12, rad, rad * 0.25, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Draw the Articulated Koi -> Celestial Dragon!
+  function drawCreature(t, target) {
+    const morph = target.morph;
+    const fadeOut = 1 - smoothstep(13.2, 14.55, t);
+    if (fadeOut <= 0.01) return;
+
+    const activeSegs = Math.floor(lerp(24, MAX_SEGS, morph));
+    ctx.save();
+    ctx.globalAlpha = fadeOut;
+
+    // 1. Radiant Aura Glow along the spine
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < activeSegs; i += 3) {
+      const s = spine[i];
+      const frac = i / activeSegs;
+      const r = lerp(34, 58, morph) * (1 - frac * 0.65) * (0.4 + target.energy * 0.6);
+      if (r < 2) continue;
+      const g = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, r);
+      g.addColorStop(0, morph > 0.3 ? 'rgba(255, 215, 105, 0.22)' : 'rgba(255, 105, 62, 0.18)');
+      g.addColorStop(1, 'rgba(255, 80, 35, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 2. Flowing Calligraphic Ink Ribbon behind creature (Dragon phase)
+    if (morph > 0.15) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 206, 95, ${0.42 * morph})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      for (let i = 0; i < activeSegs; i++) {
+        const s = spine[i];
+        const perp = s.angle + Math.PI * 0.5;
+        const off = Math.sin(t * 7 - i * 0.35) * (18 + i * 0.45);
+        const px = s.x + Math.cos(perp) * off;
+        const py = s.y + Math.sin(perp) * off;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Flowing Fins (Pectoral / Pelvic for Koi, Flame-Mane / Leg-Tufts for Dragon)
+    const finIndices = morph > 0.5 ? [5, 18, 34] : [4, 12];
+    for (const fi of finIndices) {
+      if (fi >= activeSegs - 2) continue;
+      const s = spine[fi];
+      const size = lerp(fi === 4 ? 44 : 26, fi === 5 ? 52 : 34, morph);
+      const flutter = Math.sin(t * 10 - fi) * 0.28;
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.angle + side * (1.85 + flutter));
+        const fg = ctx.createLinearGradient(0, 0, size, 0);
+        fg.addColorStop(0, morph > 0.5 ? 'rgba(255, 198, 72, 0.9)' : 'rgba(235, 62, 42, 0.85)');
+        fg.addColorStop(0.7, 'rgba(255, 138, 60, 0.45)');
+        fg.addColorStop(1, 'rgba(255, 230, 165, 0.08)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(size * 0.55, side * size * 0.42, size, side * size * 0.12);
+        ctx.quadraticCurveTo(size * 0.62, -side * size * 0.18, 0, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 4. Tail Fin (Sweeping Veil Tail for Koi -> Flaming Plume for Dragon)
+    const tail = spine[activeSegs - 1];
+    const tailPrev = spine[activeSegs - 3];
+    const tailAng = Math.atan2(tail.y - tailPrev.y, tail.x - tailPrev.x);
+    const tailLen = lerp(62, 92, morph);
+    const tailWave = Math.sin(t * 11) * 0.24;
+
+    ctx.save();
+    ctx.translate(tail.x, tail.y);
+    ctx.rotate(tailAng + tailWave);
+    const tg = ctx.createLinearGradient(0, 0, tailLen, 0);
+    tg.addColorStop(0, morph > 0.5 ? '#ffbe42' : '#e63928');
+    tg.addColorStop(0.55, '#ff7d3b');
+    tg.addColorStop(1, 'rgba(255, 232, 160, 0.05)');
+    ctx.fillStyle = tg;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(
+        tailLen * 0.4, side * tailLen * 0.48,
+        tailLen * 0.85, side * tailLen * 0.58,
+        tailLen, side * tailLen * 0.22
+      );
+      ctx.quadraticCurveTo(tailLen * 0.52, side * tailLen * 0.08, 0, 0);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 5. Main Sculpted Body Polygon (Sumi-e Silhouette + Vermilion-Gold Scales)
+    const leftPts = [];
+    const rightPts = [];
+    for (let i = 0; i < activeSegs; i++) {
+      const s = spine[i];
+      const u = i / (activeSegs - 1);
+      // Koi profile: plump torpedo; Dragon profile: sleek, muscular serpentine
+      const koiW = Math.sin(Math.pow(u, 0.55) * Math.PI) * 23 * (1 - u * 0.35);
+      const dragW = (u < 0.08 ? lerp(11, 18, u / 0.08) : 18 * (1 - u * 0.82)) + Math.sin(u * Math.PI * 2) * 1.5;
+      const w = Math.max(1.8, lerp(koiW, dragW, morph));
+      const perp = s.angle + Math.PI * 0.5;
+      leftPts.push({ x: s.x + Math.cos(perp) * w, y: s.y + Math.sin(perp) * w });
+      rightPts.push({ x: s.x - Math.cos(perp) * w, y: s.y - Math.sin(perp) * w });
+    }
+
+    // Body fill path
+    ctx.beginPath();
+    ctx.moveTo(leftPts[0].x, leftPts[0].y);
+    for (let i = 1; i < activeSegs; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+    for (let i = activeSegs - 1; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+    ctx.closePath();
+
+    const head = spine[0];
+    const bodyGrad = ctx.createLinearGradient(head.x, head.y, tail.x, tail.y);
+    if (morph < 0.5) {
+      bodyGrad.addColorStop(0, '#fff2d2');
+      bodyGrad.addColorStop(0.18, '#f03a24');
+      bodyGrad.addColorStop(0.55, '#c91f1a');
+      bodyGrad.addColorStop(0.85, '#ff8e3c');
+      bodyGrad.addColorStop(1, '#ffd982');
+    } else {
+      bodyGrad.addColorStop(0, '#fff6d0');
+      bodyGrad.addColorStop(0.2, '#ffb838');
+      bodyGrad.addColorStop(0.55, '#e83b22');
+      bodyGrad.addColorStop(0.85, '#ff9c38');
+      bodyGrad.addColorStop(1, '#ffe596');
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    // Calligraphic Sumi-e ink outline
+    ctx.strokeStyle = 'rgba(14, 8, 12, 0.82)';
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Dorsal Golden Ridge & Sumi-e Ink Markings along spine
+    ctx.save();
+    for (let i = 2; i < activeSegs - 2; i += 2) {
+      const s = spine[i];
+      const u = i / activeSegs;
+      const r = lerp(7.5, 5.8, morph) * (1 - u * 0.72);
+      // Shimmering gold dorsal scale / fin spike
+      ctx.fillStyle = (i % 4 === 0) ? '#ffe89c' : '#ff6830';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(1.2, r), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dragon dorsal flame spikes
+      if (morph > 0.25 && i % 2 === 0) {
+        const spikeLen = (16 + Math.sin(i * 0.7) * 5) * morph * (1 - u * 0.65);
+        const perp = s.angle - Math.PI * 0.5;
+        ctx.strokeStyle = 'rgba(255, 224, 130, 0.88)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(
+          s.x + Math.cos(perp) * spikeLen - Math.cos(s.angle) * spikeLen * 0.5,
+          s.y + Math.sin(perp) * spikeLen - Math.sin(s.angle) * spikeLen * 0.5
+        );
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 6. Head Details (Glowing Eyes, Whiskers, Golden Antlers for Dragon)
+    ctx.save();
+    ctx.translate(head.x, head.y);
+    ctx.rotate(head.angle);
+
+    // Dragon Antlers / Horns
+    if (morph > 0.2) {
+      ctx.strokeStyle = '#ffe292';
+      ctx.lineWidth = 3.2 * morph;
+      ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(-4, side * 7);
+        ctx.quadraticCurveTo(-24 * morph, side * 26 * morph, -46 * morph, side * 18 * morph);
+        ctx.stroke();
+        // Horn tine
+        ctx.beginPath();
+        ctx.moveTo(-22 * morph, side * 18 * morph);
+        ctx.lineTo(-32 * morph, side * 31 * morph);
+        ctx.stroke();
+      }
+    }
+
+    // Long Flowing Whiskers (Barbels)
+    const whiskLen = lerp(26, 78, morph);
+    ctx.strokeStyle = morph > 0.4 ? '#ffdf88' : '#ff9c66';
+    ctx.lineWidth = lerp(1.5, 2.4, morph);
+    for (const side of [-1, 1]) {
+      const wWave = Math.sin(t * 12 + side) * 14;
+      ctx.beginPath();
+      ctx.moveTo(8, side * 5);
+      ctx.bezierCurveTo(
+        18, side * (16 + wWave * 0.4),
+        -whiskLen * 0.3, side * (32 + wWave),
+        -whiskLen, side * (22 - wWave * 0.7)
+      );
+      ctx.stroke();
+    }
+
+    // Fierce Glowing Eyes
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = '#12080a';
+      ctx.beginPath();
+      ctx.arc(3, side * 7.5, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = morph > 0.3 || target.energy > 0.7 ? '#fff7b0' : '#ffcf66';
+      ctx.beginPath();
+      ctx.arc(3.8, side * 7.5, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  // Draw Bullet-Time Frozen Crest Droplets (6.75s - 9.2s)
+  function drawCrestDroplets(t) {
+    if (t < 6.75 || t > 9.4) return;
+    // Freeze dramatically between 6.85s and 7.45s, then blast outward!
+    let elapsed;
+    if (t < 7.45) {
+      elapsed = 0.08 + easeOutCubic(invLerp(6.75, 7.45, t)) * 0.22;
+    } else {
+      elapsed = 0.3 + (t - 7.45) * 1.45;
+    }
+    const alpha = (1 - smoothstep(8.2, 9.4, t)) * smoothstep(6.75, 6.9, t);
+
+    ctx.save();
+    for (let i = 0; i < crestDroplets.length; i++) {
+      const d = crestDroplets[i];
+      const x = d.vx * elapsed;
+      const y = -250 + d.vy * elapsed + 260 * elapsed * elapsed;
+      const glisten = 0.65 + 0.35 * Math.sin(t * 14 + d.sparkle);
+      ctx.fillStyle = d.gold
+        ? `rgba(255, 232, 155, ${alpha * glisten})`
+        : `rgba(215, 245, 255, ${alpha * glisten * 0.9})`;
+      ctx.beginPath();
+      ctx.arc(x, y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Draw Impact Burst (Shockwaves + Ink Splatters) at 7.45s - 9.2s
+  function drawImpactBurst(t) {
+    if (t < 7.45 || t > 9.3) return;
+    const p = invLerp(7.45, 9.3, t);
+    const cx = 0;
+    const cy = -345;
+
+    ctx.save();
+    // Dual Expanding Shockwave Rings
+    for (let k = 0; k < 2; k++) {
+      const rp = clamp((t - (7.45 + k * 0.1)) / 1.15, 0, 1);
+      if (rp <= 0 || rp >= 1) continue;
+      const rad = easeOutExpo(rp) * (k === 0 ? 680 : 480);
+      ctx.strokeStyle = k === 0
+        ? `rgba(255, 224, 130, ${(1 - rp) * 0.92})`
+        : `rgba(240, 62, 38, ${(1 - rp) * 0.85})`;
+      ctx.lineWidth = Math.max(1, (1 - rp) * (k === 0 ? 16 : 9));
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Radial Sumi-e Ink & Gold Splatters
+    const sp = easeOutExpo(invLerp(7.45, 8.7, t));
+    const fade = 1 - smoothstep(8.1, 9.2, t);
+    for (let i = 0; i < inkSplatters.length; i++) {
+      const s = inkSplatters[i];
+      const dist = s.spd * sp * 0.62;
+      const x = cx + Math.cos(s.ang) * dist;
+      const y = cy + Math.sin(s.ang) * dist;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(s.ang);
+      ctx.fillStyle = s.isVermilion
+        ? `rgba(235, 55, 36, ${fade * 0.9})`
+        : (s.isGold ? `rgba(255, 222, 128, ${fade * 0.95})` : `rgba(8, 10, 18, ${fade * 0.85})`);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s.size * s.stretch * (1 - sp * 0.35), s.size * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawParticlesAndLightning(t) {
+    // Ambient drifting embers
+    const emberBoost = 0.45 + 0.55 * smoothstep(7.4, 8.2, t);
+    for (let i = 0; i < embers.length; i++) {
+      const e = embers[i];
+      const y = ((e.y + t * e.vy + 900) % 1500) - 900;
+      const x = e.x + Math.sin(t * e.drift + e.phase) * 26;
+      const alpha = (0.35 + 0.45 * Math.sin(t * 3 + e.phase)) * emberBoost;
+      ctx.fillStyle = e.hue === 'gold'
+        ? `rgba(255, 222, 130, ${alpha})`
+        : `rgba(242, 82, 48, ${alpha * 0.85})`;
+      ctx.beginPath();
+      ctx.arc(x, y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Creature trail particles
+    for (let i = 0; i < trailParticles.length; i++) {
+      const p = trailParticles[i];
+      if (p.type === 'gold') ctx.fillStyle = `rgba(255, 226, 132, ${p.life * 0.9})`;
+      else if (p.type === 'vermilion') ctx.fillStyle = `rgba(242, 70, 42, ${p.life * 0.85})`;
+      else ctx.fillStyle = `rgba(12, 14, 22, ${p.life * 0.65})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.5, p.r * p.life), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Waterfall splash particles
+    for (let i = 0; i < splashParticles.length; i++) {
+      const p = splashParticles[i];
+      ctx.fillStyle = `rgba(218, 245, 255, ${p.life * 0.85})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.6, p.r * p.life), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Golden-White Calligraphy Lightning Bolts
+    if (lightningBolts.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < lightningBolts.length; i++) {
+        const b = lightningBolts[i];
+        ctx.strokeStyle = `rgba(255, 245, 195, ${b.life})`;
+        ctx.lineWidth = b.width;
+        ctx.beginPath();
+        ctx.moveTo(b.pts[0].x, b.pts[0].y);
+        for (let j = 1; j < b.pts.length; j++) ctx.lineTo(b.pts[j].x, b.pts[j].y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Screen-space Sakuga Effects: Speed lines, Impact Frames, Vignette, Letterbox, Title & Hanko Stamp
+  function drawScreenEffects(t) {
+    // 1. Anime Speed Lines during high-speed waterfall climb (4.7s - 6.8s)
+    if (t >= 4.7 && t < 6.85) {
+      const intensity = smoothstep(4.7, 5.2, t) * (1 - smoothstep(6.65, 6.85, t));
+      ctx.save();
+      ctx.strokeStyle = `rgba(225, 245, 255, ${0.22 * intensity})`;
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 42; i++) {
+        const sx = ((i * 97 + Math.floor(t * 24) * 53) % W);
+        const sy = ((i * 173 + t * 2400) % (H + 240)) - 120;
+        const len = 70 + (i % 5) * 45;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx, sy + len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. SAKUGA IMPACT FRAMES (7.45s - 7.72s) — Stark Sumi-Black/White & Vermilion Flash!
+    if (t >= 7.45 && t < 7.72) {
+      const dtImpact = t - 7.45;
+      ctx.save();
+      if (dtImpact < 0.065) {
+        // Stark white flash with bold sumi radial slashes
+        ctx.fillStyle = '#fff9ec';
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#07080f';
+        ctx.lineWidth = 5;
+        for (let i = 0; i < 28; i++) {
+          const ang = (i / 28) * Math.PI * 2 + 0.12;
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5 + Math.cos(ang) * 70, H * 0.5 + Math.sin(ang) * 70);
+          ctx.lineTo(W * 0.5 + Math.cos(ang) * Math.max(W, H), H * 0.5 + Math.sin(ang) * Math.max(W, H));
+          ctx.stroke();
+        }
+      } else if (dtImpact < 0.13) {
+        // Inverted sumi-black silhouette frame with golden-vermilion shock rays
+        ctx.fillStyle = '#06070d';
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#ff4426';
+        ctx.lineWidth = 4;
+        for (let i = 0; i < 36; i++) {
+          const ang = (i / 36) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5 + Math.cos(ang) * 45, H * 0.5 + Math.sin(ang) * 45);
+          ctx.lineTo(W * 0.5 + Math.cos(ang) * Math.max(W, H), H * 0.5 + Math.sin(ang) * Math.max(W, H));
+          ctx.stroke();
+        }
+      } else {
+        // Blazing golden-vermilion bloom decaying cleanly
+        const f = 1 - invLerp(0.13, 0.27, dtImpact);
+        ctx.fillStyle = `rgba(255, 220, 130, ${f * 0.78})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+      ctx.restore();
+    }
+
+    // 3. Washi Paper Grain Overlay
+    if (paperPattern) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.fillStyle = paperPattern;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+
+    // 4. Cinematic Vignette
+    const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.34, W * 0.5, H * 0.5, Math.max(W, H) * 0.76);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(3, 6, 14, 0.62)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    // 5. Dynamic Cinema Letterbox Bars (tightens slightly during bullet-time for drama!)
+    const baseBar = Math.min(H * 0.065, 52);
+    const bulletBoost = smoothstep(6.75, 7.1, t) * (1 - smoothstep(7.45, 7.85, t)) * 18;
+    const barH = baseBar + bulletBoost;
+    ctx.fillStyle = '#04060c';
+    ctx.fillRect(0, 0, W, barH);
+    ctx.fillRect(0, H - barH, W, barH);
+
+    // 6. Epilogue Typography & Traditional Vermilion Hanko Seal (11.6s - 14.5s)
+    if (t >= 11.6 && t <= 14.7) {
+      const titleAlpha = smoothstep(11.6, 12.5, t) * (1 - smoothstep(14.1, 14.65, t));
+      const scale = getBaseScale();
+      ctx.save();
+      ctx.globalAlpha = titleAlpha;
+
+      // Vertical Japanese Title 「登龍門」 on right side
+      const tx = W - Math.max(68, 96 * scale);
+      const ty = barH + Math.max(66, 86 * scale);
+      ctx.font = `600 ${Math.round(34 * Math.max(0.75, scale))}px "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif`;
+      ctx.fillStyle = 'rgba(255, 242, 212, 0.92)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const chars = ['登', '龍', '門'];
+      const stepY = Math.round(44 * Math.max(0.75, scale));
+      chars.forEach((ch, idx) => {
+        ctx.fillText(ch, tx, ty + idx * stepY);
+      });
+
+      // Vermilion Hanko Seal 「龍」 stamping with crisp pop at 12.4s
+      if (t >= 12.35) {
+        const sp = easeOutBack(invLerp(12.35, 12.68, t));
+        const sealY = ty + chars.length * stepY + Math.round(14 * Math.max(0.75, scale));
+        const sealSize = Math.round(28 * Math.max(0.75, scale));
+        ctx.save();
+        ctx.translate(tx, sealY);
+        ctx.scale(lerp(1.4, 1.0, clamp(sp, 0, 1.1)), lerp(1.4, 1.0, clamp(sp, 0, 1.1)));
+        ctx.strokeStyle = '#d42c24';
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(-sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize);
+        ctx.fillStyle = 'rgba(212, 44, 36, 0.16)';
+        ctx.fillRect(-sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize);
+        ctx.font = `700 ${Math.round(17 * Math.max(0.75, scale))}px "Hiragino Mincho ProN", "Yu Mincho", serif`;
+        ctx.fillStyle = '#e0342b';
+        ctx.fillText('龍', 0, 1);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 7. Gentle Fade-in (0.0s - 0.7s) & Seamless Loop Fade-out (14.35s - 15.0s)
+    const fadeIn = 1 - smoothstep(0.0, 0.7, t);
+    const fadeOut = smoothstep(14.35, 15.0, t);
+    const blackAlpha = Math.max(fadeIn, fadeOut);
+    if (blackAlpha > 0.005) {
+      ctx.fillStyle = `rgba(4, 6, 12, ${blackAlpha})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 8. Razor-thin golden 15-second timeline hairline
+    const progress = clamp(t / DURATION, 0, 1);
+    ctx.fillStyle = 'rgba(255, 224, 145, 0.14)';
+    ctx.fillRect(0, H - 2, W, 2);
+    ctx.fillStyle = 'rgba(255, 206, 105, 0.72)';
+    ctx.fillRect(0, H - 2, W * progress, 2);
+  }
+
+  // Main Animation Loop
+  function renderFrame(now) {
+    requestAnimationFrame(renderFrame);
+    const rawDt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+    lastNow = now;
+
+    if (!paused) {
+      simTime += rawDt;
+      if (simTime >= DURATION) {
+        simTime = simTime % DURATION;
+        resetSimulation();
+      }
+    }
+
+    const t = simTime;
+    const target = updateSpine(paused ? 0 : rawDt, t);
+    const cam = getCamera(t);
+    const scale = getBaseScale() * cam.zoom;
+
+    // 1. Background sky
+    drawSkyAndMoon(t, cam);
+
+    // 2. World-space scene
+    ctx.save();
+    ctx.translate(W * 0.5 + cam.shakeX, H * 0.5 + cam.shakeY);
+    ctx.scale(scale, scale);
+    ctx.translate(-cam.x, -cam.y);
+
+    drawWorldBackground(t);
+    drawWaterBasin(t);
+    drawParticlesAndLightning(t);
+    drawCrestDroplets(t);
+    drawCreature(t, target);
+    drawImpactBurst(t);
+
+    ctx.restore();
+
+    // 3. Screen-space post-processing & typography
+    drawScreenEffects(t);
+  }
+
+  // Interactive controls: click/Space to pause-resume, double-click/R to replay
+  canvas.addEventListener('click', () => {
+    paused = !paused;
+  });
+  canvas.addEventListener('dblclick', () => {
+    paused = false;
+    simTime = 0;
+    resetSimulation();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      paused = !paused;
+    } else if (e.key === 'r' || e.key === 'R') {
+      paused = false;
+      simTime = 0;
+      resetSimulation();
+    }
+  });
+
+  requestAnimationFrame(renderFrame);
+})();
+</script>
+</body>
+</html>
