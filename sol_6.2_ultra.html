@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>潮の記憶</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: #060e17;
+    color: #ffdfae;
+  }
+  main {
+    position: relative;
+    width: min(100vw, 160vh);
+    width: min(100vw, 160dvh);
+    aspect-ratio: 8 / 5;
+  }
+  canvas { display: block; width: 100%; height: 100% }
+  button {
+    position: absolute;
+    right: 3%;
+    bottom: 4%;
+    padding: .55em .85em;
+    border: 1px solid #e1c49566;
+    border-radius: 2em;
+    background: #0b1924e6;
+    color: inherit;
+    font: 12px sans-serif;
+    letter-spacing: .12em;
+    cursor: pointer;
+  }
+  button:hover { background: #1c3038 }
+  button:focus-visible { outline: 2px solid #ffdfae; outline-offset: 4px }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="film" role="img" aria-label="潮の記憶。夜の海に落ちた流星が、光をまとった鯨となって跳ね上がる。"></canvas>
+  <button id="replay" type="button" hidden>もう一度</button>
+</main>
+<script>
+"use strict";
+
+const canvas = document.querySelector("#film");
+const replay = document.querySelector("#replay");
+const ctx = canvas.getContext("2d", { alpha: false });
+const W = 1440, H = 900, shore = 550, duration = 15;
+const tau = Math.PI * 2;
+const mix = (a, b, n) => a + (b - a) * n;
+const clamp = n => Math.max(0, Math.min(1, n));
+const ease = (a, b, t) => {
+  const n = clamp((t - a) / (b - a));
+  return n * n * (3 - 2 * n);
+};
+const rgba = (r, g, b, a) => `rgba(${r},${g},${b},${clamp(a)})`;
+const warm = (a, heat = 0) => rgba(255, 180 + 60 * heat, 113 + 101 * heat, a);
+
+let seed = 847139;
+function random() {
+  seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+const samples = (n, create) => Array.from({ length: n }, (_, i) => create(i));
+
+function skyGradient(x, y, r, color) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, color);
+  g.addColorStop(1, "transparent");
+  return g;
+}
+function glow(x, y, r, color, stretch = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, stretch);
+  ctx.fillStyle = skyGradient(0, 0, r, color);
+  ctx.fillRect(-r, -r, r * 2, r * 2);
+  ctx.restore();
+}
+function disc(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, tau);
+  ctx.fill();
+}
+function line(color, width, trace) {
+  ctx.beginPath();
+  trace();
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+function star(x, y, r, a) {
+  ctx.fillStyle = warm(a, 1);
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x + .6, y - .6, x + r * .64, y);
+  ctx.quadraticCurveTo(x + .6, y + .6, x, y + r);
+  ctx.quadraticCurveTo(x - .6, y + .6, x - r * .64, y);
+  ctx.quadraticCurveTo(x - .6, y - .6, x, y - r);
+  ctx.fill();
+}
+
+const stars = samples(223, () => ({
+  x: random() * W, y: random() ** 1.28 * 482,
+  size: .38 + random() ** 5 * 2.2, phase: random() * tau
+}));
+const haze = samples(92, () => ({
+  x: random() * W, y: 230 + random() ** .53 * 317,
+  w: 18 + random() ** 2 * 320, phase: random() * tau
+}));
+const waves = samples(208, () => ({
+  x: random() * (W + 420) - 210, d: random(), r: random(),
+  phase: random() * tau, w: .18 + random() ** 2
+})).sort((a, b) => a.d - b.d);
+
+const paper = document.createElement("canvas");
+paper.width = 720;
+paper.height = 450;
+const ink = paper.getContext("2d");
+const grain = ink.createImageData(paper.width, paper.height);
+for (let i = 0; i < grain.data.length; i += 4) {
+  const light = random() > .51;
+  grain.data[i] = light ? 253 : 2;
+  grain.data[i + 1] = light ? 223 : 7;
+  grain.data[i + 2] = light ? 187 : 21;
+  grain.data[i + 3] = random() ** 2.6 * 18;
+}
+ink.putImageData(grain, 0, 0);
+
+function sky(t, light) {
+  const g = ctx.createLinearGradient(0, 0, 0, shore + 20);
+  g.addColorStop(0, "#091329");
+  g.addColorStop(.53, "#17283b");
+  g.addColorStop(1, "#4a5261");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, shore + 20);
+  glow(951, 548, 898, rgba(237, 112, 93, .12 + .44 * light), .64);
+  glow(370, 474, 690, rgba(39, 158, 154, .15 + .09 * light), .59);
+
+  for (const s of stars) {
+    const a = (.25 + .15 * Math.sin(s.phase + t * 1.15)) * (1 - s.y / 620);
+    if (s.size > 1.95) star(s.x, s.y, s.size * 2.4, a * 1.6);
+    else disc(s.x, s.y, s.size, rgba(182, 225, 218, a));
+  }
+
+  const mx = 940, my = 316, mr = 155;
+  glow(mx, my, 305, rgba(249, 138, 107, .04 + .26 * light));
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(mx, my, mr, 0, tau);
+  ctx.clip();
+  const moon = ctx.createLinearGradient(0, my - mr, 0, my + mr);
+  moon.addColorStop(0, rgba(255, 211, 169, .07 + .84 * light));
+  moon.addColorStop(.48, rgba(238, 140, 117, .06 + .55 * light));
+  moon.addColorStop(1, rgba(252, 121, 102, .025 + .17 * light));
+  ctx.fillStyle = moon;
+  ctx.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
+  for (let i = 0; i < 29; i++) {
+    const y = my - mr + 11 + i * 10;
+    const a = (.022 + .035 * light) * (1 + Math.sin(i * 2.7));
+    ctx.fillStyle = rgba(47, 40, 65, a);
+    ctx.fillRect(mx - mr, y, 2 * mr, 2 + i * .16);
+  }
+  ctx.restore();
+  line(warm(.23 + .42 * light, .65), 1.25, () => ctx.arc(mx, my, mr, 0, tau));
+  line(warm(.06 + .20 * light), .8, () => ctx.arc(mx, my, mr + 16, 3.36, 5.78));
+  line(warm(.13 + .39 * light, .75), 2.1, () => ctx.arc(mx, my, mr, 3.88, 5.16));
+
+  for (const h of haze) {
+    const x = h.x + t * (1.6 + h.phase * .21);
+    const a = (.018 + .055 * light) * (h.y / shore);
+    line(warm(a, .1), 1 + h.w / 160, () => {
+      ctx.moveTo(x, h.y);
+      ctx.bezierCurveTo(x + h.w * .35, h.y - 3, x + h.w * .68, h.y + 2, x + h.w, h.y);
+    });
+  }
+
+  ctx.fillStyle = "#202c39";
+  ctx.beginPath();
+  ctx.moveTo(0, 509);
+  ctx.bezierCurveTo(58, 527, 67, 522, 114, 534);
+  ctx.bezierCurveTo(189, 526, 255, 549, 341, shore);
+  ctx.lineTo(1024, shore);
+  ctx.bezierCurveTo(1133, 533, 1161, 540, 1208, 520);
+  ctx.bezierCurveTo(1242, 513, 1259, 525, 1288, 510);
+  ctx.bezierCurveTo(1330, 491, 1376, 522, W, 507);
+  ctx.lineTo(W, shore + 2);
+  ctx.lineTo(0, shore + 2);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function sea(t, light) {
+  const g = ctx.createLinearGradient(0, shore, 0, H);
+  g.addColorStop(0, "#193847");
+  g.addColorStop(.28, "#12303c");
+  g.addColorStop(1, "#081c2c");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, shore, W, H - shore);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, shore, W, H - shore);
+  ctx.clip();
+  glow(937, shore + 12, 570, rgba(251, 149, 115, .10 + .24 * light), .41);
+  glow(435, shore + 20, 560, rgba(84, 193, 175, .10), .49);
+
+  for (const v of waves) {
+    const d = v.d ** 1.83;
+    const x = v.x + Math.sin(v.phase + t * (.6 + d)) * (4 + d * 28);
+    const y = shore + 3 + d * (H - shore) + Math.sin(v.phase + t * 1.5) * (1 + d * 8);
+    const w = (24 + 280 * d) * v.w;
+    const red = Math.exp(-(((x + w / 2 - 934) / (170 + 315 * d)) ** 2));
+    const a = (.10 + .12 * v.r) * (1 - .48 * d);
+    const tint = v.r < .25 ? rgba(1, 12, 23, a * 1.6)
+      : rgba(91 + red * 120, 157 + red * 15, 159 - red * 45, a * (1 + red * light));
+    line(tint, .6 + d * (1 + v.r * 2.4), () => {
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x + w * .3, y - d * 11, x + w * .68, y + d * 8, x + w, y - d * 3);
+    });
+  }
+  ctx.restore();
+  line(rgba(203, 213, 185, .19 + .23 * light), 1, () => {
+    ctx.moveTo(0, shore);
+    ctx.lineTo(W, shore);
+  });
+}
+
+function meteorPoint(t) {
+  const u = clamp((t - 1.04) / 2.22) ** 1.92;
+  return [mix(-44, 642, u), 121 + 162 * u + 267 * u * u];
+}
+function meteor(t) {
+  if (t < 1.04 || t > 3.56) return;
+  const [x, y] = meteorPoint(t);
+  const alpha = ease(1.23, 1.72, t) * (1 - ease(3.24, 3.55, t));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, shore + 1);
+  ctx.clip();
+  for (let i = 54; i >= 0; i--) {
+    const f = i / 55;
+    const [xx, yy] = meteorPoint(Math.min(t, 3.26) - f * .5);
+    const bend = Math.sin(f * 6.6 + t * 6) * f * 5;
+    disc(xx, yy + bend, .8 + 6.5 * (1 - f) ** 2, warm(alpha * (1 - f) ** 1.4 * .39, 1 - f));
+  }
+  glow(x, y, 70, warm(alpha * .63), .83);
+  disc(x, y, 4.4, warm(alpha, 1));
+  star(x, y, 16 + Math.sin(t * 7) * 4, alpha);
+  ctx.restore();
+}
+
+function ripples(t, start, x, strength, speed) {
+  for (let i = 0; i < 5; i++) {
+    const age = t - start - i * .13;
+    if (age <= 0 || age > 4.4) continue;
+    const r = 7 + speed * age ** .77;
+    const y = shore + 8 + i * 2;
+    const a = strength * ease(0, .14, age) * (1 - ease(.15, 4.4, age)) / (1 + i * .33);
+    line(warm(a * .69, .63), .7 + a * 2, () => ctx.ellipse(x, y, r, r * .11, 0, -.1, 3.15));
+    line(rgba(125, 218, 205, a * .36), .8, () => ctx.ellipse(x, y, r, r * .11, 0, 3.28, 6.1));
+  }
+}
+
+function deep(t) {
+  const age = clamp((t - 3.28) / 4.37);
+  const x = 642 - 148 * ease(0, .87, age);
+  const y = shore + 13 + 143 * Math.sin(age * Math.PI * .78);
+  const a = ease(3.28, 3.77, t) * (1 - ease(7.22, 7.67, t));
+  if (a === 0) return;
+  const breath = .61 + .28 * Math.sin(age * tau - 1.2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, shore, W, H - shore);
+  ctx.clip();
+
+  glow(x, y, 240 * breath + 58, rgba(49, 210, 181, a * .30), .55);
+  glow(x, y, 130 * breath + 28, warm(a * .42 * breath), .55);
+  glow(x, y, 40, warm(a * .75, .6), .73);
+  const trail = 1 - ease(4.48, 5.7, t);
+  for (let i = 1; i <= 28; i++) {
+    const u = age * (1 - i / 39);
+    const xx = 642 - 148 * ease(0, .87, u);
+    const yy = shore + 13 + 143 * Math.sin(u * Math.PI * .78);
+    disc(xx, yy, 1.6 - i * .041, warm(a * trail * (1 - i / 31) * .51, .59));
+  }
+  for (let j = 0; j < 5; j++) {
+    const r = (44 + 28 * j) * (1 + .19 * Math.sin(t * 1.9 - .45 * j));
+    line(rgba(94, 211, 179, a * .2 / (1 + j * .4)), 1.2, () => {
+      ctx.ellipse(x, y, r, r * .33, -.13, .35 + j * .23, 4.85 + j * .13);
+    });
+  }
+  for (let i = 0; i < 34; i++) {
+    const angle = i * 2.39 + t * .42;
+    const r = 16 + (i * 15.9 % 192) * breath;
+    const xx = x + Math.cos(angle) * r;
+    const yy = y + Math.sin(angle) * r * .44;
+    disc(xx, yy, .65 + (i % 4) * .25, warm(a * (.22 + .22 * Math.cos(angle)), .56));
+  }
+  star(x, y, 6 + 4 * breath, a * .89);
+  ctx.restore();
+}
+
+function droplets(count, start, x, reach, lift, spread, frontShare) {
+  return samples(count, () => ({
+    start: start + random() ** 1.7 * spread,
+    x: x + (random() - .5) * 50,
+    vx: (random() - .48) * reach,
+    vy: -(0.16 + .84 * random() ** .73) * lift,
+    size: .52 + random() ** 2.8 * 3.1,
+    gravity: 240 + 240 * random(),
+    front: random() < frontShare,
+    hue: random()
+  }));
+}
+const spray = [
+  ...droplets(48, 3.23, 642, 184, 182, .24, .52),
+  ...droplets(214, 7.66, 521, 365, 555, .61, .26),
+  ...droplets(108, 8.14, 609, 438, 409, .72, .45),
+  ...droplets(122, 10.79, 1204, 435, 317, .53, .58)
+];
+
+function showers(t, front) {
+  for (const p of spray) {
+    const a = t - p.start;
+    if (p.front !== front || a < 0 || a > 4) continue;
+    const x = p.x + p.vx * a * (1 - .096 * a);
+    const y = shore + p.vy * a + p.gravity * a * a / 2;
+    if (y > shore + 4) continue;
+    const speed = p.vy + p.gravity * a;
+    const height = clamp((shore - y) / 52);
+    const brightness = (.39 + p.size / 6) * (.40 + .60 * height) * (front ? .91 : .68);
+    const dash = .011 + p.size * .006;
+    line(p.hue < .26 ? rgba(159, 233, 220, brightness) : warm(brightness, p.hue),
+      p.size * (1 - .09 * a), () => {
+        ctx.moveTo(x - p.vx * dash, y - speed * dash);
+        ctx.lineTo(x, y);
+      });
+    if (p.size > 2.7 && height === 1) disc(x, y, p.size * .42, warm(brightness, 1));
+  }
+}
+
+const fans = samples(26, i => ({
+  vx: mix(-170, 214, i / 25) + (random() - .5) * 48,
+  vy: -230 - 330 * Math.sin(i / 28 * Math.PI) * (.48 + .52 * random()),
+  drag: 380 + 150 * random(),
+  x: -30 + i * 3.3,
+  delay: random() * .29,
+  width: 1 + random() ** 2 * 8
+}));
+function sheets(t, start, x, scale) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, shore + 1);
+  ctx.clip();
+  for (const f of fans) {
+    const end = t - start - f.delay;
+    if (end <= 0 || end > 2.75) continue;
+    const intervals = 21;
+    const alpha = ease(0, .10, end) * (1 - ease(.52, 2.65, end));
+    const points = samples(intervals + 1, i => {
+      const u = i / intervals;
+      const a = end * mix(.15, 1, u);
+      return [
+        x + f.x * scale + f.vx * scale * a + Math.sin(a * 5 + f.delay * 50) * 11 * u,
+        shore + (f.vy * a + .5 * f.drag * a * a) * scale,
+        f.width * scale * (1 - u) ** .6 * (.65 + .35 * Math.sin(a * 19) ** 2)
+      ];
+    });
+    const g = ctx.createLinearGradient(0, shore, 0, shore - 240 * scale);
+    g.addColorStop(0, rgba(50, 134, 128, .11 * alpha));
+    g.addColorStop(.50, warm(.61 * alpha, .55));
+    g.addColorStop(1, warm(.31 * alpha, 1));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    points.forEach(([px, py, w], i) => i === 0 ? ctx.moveTo(px - w, py) : ctx.lineTo(px - w, py));
+    for (let i = intervals; i >= 0; i--) ctx.lineTo(points[i][0] + points[i][2], points[i][1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+const poses = [
+  [7.48, 462, 690, -1.22, .66],
+  [7.86, 513, 560, -1.08, .81],
+  [8.29, 615, 423, -.80, .98],
+  [8.86, 746, 312, -.48, 1.12],
+  [9.43, 832, 291, -.22, 1.25],
+  [9.92, 924, 326, .06, 1.19],
+  [10.45, 1025, 389, .34, 1.06],
+  [10.99, 1121, 505, .61, .94],
+  [11.51, 1204, 684, .83, .80],
+  [12.05, 1254, 790, .91, .72]
+];
+
+function pose(t) {
+  const i = poses.findIndex(key => key[0] >= t);
+  if (i <= 0) return i === 0 ? poses[0].slice(1) : poses.at(-1).slice(1);
+  const a = poses[i - 1], b = poses[i];
+  const prev = poses[Math.max(0, i - 2)], next = poses[Math.min(poses.length - 1, i + 1)];
+  const span = b[0] - a[0], u = (t - a[0]) / span;
+  const u2 = u * u, u3 = u2 * u;
+  return a.slice(1).map((value, index) => {
+    const k = index + 1;
+    const m0 = (b[k] - prev[k]) / (b[0] - prev[0]) * span;
+    const m1 = (next[k] - value) / (next[0] - a[0]) * span;
+    return (2 * u3 - 3 * u2 + 1) * value + (u3 - 2 * u2 + u) * m0
+      + (-2 * u3 + 3 * u2) * b[k] + (u3 - u2) * m1;
+  });
+}
+
+const flecks = samples(283, () => ({
+  x: mix(-238, 216, random()), y: mix(-87, 75, random()),
+  r: .45 + 2.35 * random() ** 3, a: .13 + .43 * random()
+}));
+const constellation = [
+  [-125, 4], [-84, -4], [-48, -21], [-13, 2], [29, -18],
+  [62, -28], [101, -18], [121, -39], [154, -29]
+];
+
+function whale(t, submerged = false) {
+  if (t < 7.48 || t > 12.05) return;
+  const [x, y, angle, size] = pose(t);
+  const tail = 28 * Math.sin((t - 7.5) * 3.9) + 8 * Math.sin(t * 7);
+  const fin = 19 * Math.sin((t - 7.3) * 3.2);
+  const arch = 7 * Math.sin(t * 2.7);
+  const shimmer = ease(7.85, 9, t) * (1 - ease(9.7, 11.1, t));
+  ctx.save();
+  ctx.beginPath();
+  if (submerged) {
+    ctx.rect(0, shore, W, H - shore);
+    ctx.globalAlpha = .12 * (1 - ease(11.28, 12.05, t));
+  } else ctx.rect(0, 0, W, shore + 1);
+  ctx.clip();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(size, size);
+
+  const back = new Path2D();
+  back.moveTo(220, -28);
+  back.bezierCurveTo(220, -55 + arch, 174, -79 + arch, 115, -78 + arch);
+  back.bezierCurveTo(52, -83 + arch, -24, -63, -80, -35);
+  back.bezierCurveTo(-95, -35, -99, -55, -112, -51);
+  back.bezierCurveTo(-113, -41, -118, -31, -134, -24);
+  back.bezierCurveTo(-168, -9, -198, -7 + tail * .44, -220, -17 + tail);
+  back.bezierCurveTo(-245, -44 + tail, -270, -64 + tail, -321, -53 + tail);
+  back.bezierCurveTo(-307, -28 + tail, -278, -11 + tail, -251, -5 + tail);
+  back.bezierCurveTo(-267, 5 + tail, -285, 10 + tail, -299, 36 + tail);
+  back.bezierCurveTo(-273, 41 + tail, -243, 30 + tail, -220, 9 + tail);
+  back.bezierCurveTo(-163, 8 + tail * .42, -141, 35, -78, 55);
+  back.bezierCurveTo(-27, 73, 22, 85, 89, 73);
+  back.bezierCurveTo(142, 63, 180, 38, 200, 18);
+  back.bezierCurveTo(217, 11, 230, -7, 220, -28);
+  back.closePath();
+
+  ctx.fillStyle = "#794e62";
+  ctx.beginPath();
+  ctx.moveTo(-22, 39);
+  ctx.bezierCurveTo(-42, 68, -109, 98 - fin * .44, -158, 85 - fin * .34);
+  ctx.bezierCurveTo(-105, 119 - fin * .49, -51, 110 - fin * .6, 47, 56);
+  ctx.closePath();
+  ctx.fill();
+
+  const body = ctx.createLinearGradient(-50, -90, 18, 82);
+  body.addColorStop(0, "#49334e");
+  body.addColorStop(.26, "#262c4b");
+  body.addColorStop(.54, "#3b3b59");
+  body.addColorStop(.76, "#a25d66");
+  body.addColorStop(1, "#f6b78a");
+  ctx.fillStyle = body;
+  ctx.fill(back);
+
+  ctx.save();
+  ctx.clip(back);
+  glow(143, -54, 195, warm(.48 + .16 * shimmer, .2), .76);
+  glow(-136, 17, 210, rgba(53, 155, 163, .22), .58);
+  ctx.fillStyle = rgba(255, 205, 151, .23);
+  ctx.beginPath();
+  ctx.moveTo(-146, 21);
+  ctx.bezierCurveTo(-38, 73, 91, 57, 188, 5);
+  ctx.quadraticCurveTo(224, -7, 241, -2);
+  ctx.lineTo(243, 99);
+  ctx.lineTo(-157, 99);
+  ctx.closePath();
+  ctx.fill();
+
+  for (const p of flecks) disc(p.x, p.y, p.r, warm(p.a * (.75 + .25 * shimmer), .62));
+  for (let i = 0; i < 8; i++) {
+    const n = i * 5;
+    line(rgba(75, 44, 66, .30), 1.35, () => {
+      ctx.moveTo(201 - n * .17, 12 + n * .63);
+      ctx.bezierCurveTo(155 - n * .54, 44 + n, 112 - n * .73, 56 + n * .31, 19 - n * .95, 57 + n * .43);
+    });
+  }
+
+  line(warm(.44 + .23 * shimmer, .78), 1, () => {
+    constellation.forEach(([xx, yy], i) => i === 0 ? ctx.moveTo(xx, yy) : ctx.lineTo(xx, yy));
+  });
+  constellation.forEach(([xx, yy], i) => {
+    if (i % 3 === 1) star(xx, yy, 4.6, .87 + .13 * shimmer);
+    else disc(xx, yy, 1.7, warm(.85, .92));
+  });
+  ctx.restore();
+
+  const rim = ctx.createLinearGradient(-308, 14, 187, -68);
+  rim.addColorStop(0, warm(.46, .11));
+  rim.addColorStop(.45, warm(.71, .31));
+  rim.addColorStop(1, warm(.97, .92));
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 1.5 + 1.25 * shimmer;
+  ctx.stroke(back);
+  line(warm(.58 + .35 * shimmer, 1), 2.5, () => {
+    ctx.moveTo(-65, -41);
+    ctx.bezierCurveTo(14, -77 + arch, 101, -93 + arch, 167, -68 + arch);
+  });
+
+  const flipper = new Path2D();
+  flipper.moveTo(67, 24);
+  flipper.bezierCurveTo(53, 45, 25, 82 + fin * .38, -28, 118 + fin);
+  flipper.bezierCurveTo(-49, 133 + fin, -91, 148 + fin, -119, 133 + fin);
+  flipper.bezierCurveTo(-92, 129 + fin, -57, 97 + fin * .75, -39, 74 + fin * .55);
+  flipper.bezierCurveTo(-17, 46, 4, 24, 28, 25);
+  const fg = ctx.createLinearGradient(-108, 138 + fin, 61, 29);
+  fg.addColorStop(0, "#efb387");
+  fg.addColorStop(.35, "#875a6e");
+  fg.addColorStop(.81, "#3d405c");
+  fg.addColorStop(1, "#594758");
+  ctx.fillStyle = fg;
+  ctx.fill(flipper);
+  ctx.strokeStyle = warm(.61 + .17 * shimmer, .63);
+  ctx.lineWidth = 1.4;
+  ctx.stroke(flipper);
+  line(warm(.38, .81), 1.2, () => {
+    ctx.moveTo(38, 37);
+    ctx.bezierCurveTo(-9, 66, -44, 120 + fin, -100, 134 + fin);
+  });
+
+  line(rgba(56, 34, 56, .86), 2.1, () => {
+    ctx.moveTo(220, -3);
+    ctx.bezierCurveTo(196, -5, 181, 11, 162, 16);
+    ctx.quadraticCurveTo(151, 19, 145, 14);
+  });
+  ctx.fillStyle = "#231d37";
+  ctx.beginPath();
+  ctx.ellipse(156, -7, 6.2, 3.9, -.26, 0, tau);
+  ctx.fill();
+  disc(157.4, -8.3, 1.8, "#fff1ce");
+  ctx.restore();
+}
+
+function afterglow(t) {
+  const k = ease(11.86, 13.72, t);
+  if (!k) return;
+  const x = 1204 - 83 * k;
+  const y = shore - 163 * k;
+  const a = ease(11.86, 12.29, t) * mix(.8, .43, k);
+  glow(x, y, 44, warm(a * .37), .96);
+  star(x, y, 7 - 2 * k, a);
+}
+
+const foam = samples(83, () => ({
+  side: random() < .5 ? -1 : 1,
+  speed: 17 + 193 * random() ** 1.64,
+  depth: random(), length: 2 + 21 * random() ** 2.5,
+  delay: random() * .51, phase: random() * tau
+}));
+
+function wake(t, start, x, force) {
+  for (const p of foam) {
+    const age = t - start - p.delay;
+    if (age <= 0 || age > 2.4) continue;
+    const advance = p.speed * age ** .7 * force;
+    const xx = x + p.side * (advance + p.depth * 54 * force);
+    const yy = shore + 4 + p.depth * (21 + advance * .16) * force
+      + Math.sin(age * 5 + p.phase) * 4 * force;
+    const width = p.length * force * (1 + age * .27);
+    const a = ease(0, .09, age) * (1 - ease(.24, 2.4, age)) * (.28 + p.depth * .49);
+    line(warm(a, .57 + .4 * p.depth), .55 + force * p.depth * 1.7, () => {
+      ctx.moveTo(xx - width * .5, yy + 1);
+      ctx.quadraticCurveTo(xx - width * .13, yy - 2.8, xx + width * .5, yy);
+    });
+  }
+}
+
+function draw(t) {
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const peak = ease(7.65, 8.92, t) * (1 - ease(9.68, 12.92, t));
+  sky(t, peak);
+  sea(t, peak);
+  deep(t);
+  whale(t, true);
+
+  const strike = ease(3.21, 3.27, t) * (1 - ease(3.27, 3.86, t));
+  const burst = ease(7.59, 7.78, t) * (1 - ease(7.79, 8.48, t));
+  const landing = ease(10.83, 11.09, t) * (1 - ease(11.14, 11.99, t));
+  glow(642, shore + 1, 210, warm(strike * .75, .65), .29);
+  glow(524, shore, 465, warm(burst * .69, .69), .54);
+  glow(1204, shore, 328, warm(landing * .53, .53), .33);
+
+  ripples(t, 3.24, 642, .82, 117);
+  ripples(t, 7.68, 524, .94, 194);
+  ripples(t, 10.83, 1204, .89, 174);
+  meteor(t);
+  sheets(t, 7.63, 524, 1);
+  sheets(t, 10.85, 1204, .54);
+  showers(t, false);
+  whale(t);
+  showers(t, true);
+  wake(t, 3.24, 642, .45);
+  wake(t, 7.67, 524, 1);
+  wake(t, 10.84, 1204, .88);
+  afterglow(t);
+
+  ctx.drawImage(paper, 0, 0, W, H);
+  const vignette = ctx.createRadialGradient(720, 413, 298, 720, 413, 851);
+  vignette.addColorStop(0, "transparent");
+  vignette.addColorStop(1, rgba(3, 8, 20, .47));
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+
+  const title = ease(12.78, 14.35, t);
+  if (title > 0) {
+    ctx.fillStyle = rgba(7, 14, 28, title * .22);
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '42px "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif';
+    ctx.fillStyle = rgba(255, 224, 186, title * .95);
+    [..."潮の記憶"].forEach((ch, i) => {
+      ctx.fillText(ch, W / 2 + (i - 1.5) * 62, 392 + 9 * (1 - title));
+    });
+    line(warm(title * .5, .8), 1, () => {
+      ctx.moveTo(W / 2 - 28 * title, 443);
+      ctx.lineTo(W / 2 + 28 * title, 443);
+    });
+  }
+}
+
+let elapsed = 0;
+let origin;
+function resize() {
+  const box = canvas.getBoundingClientRect();
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.round(box.width * ratio));
+  canvas.height = Math.max(1, Math.round(box.height * ratio));
+  draw(elapsed);
+}
+function play(now) {
+  if (origin === undefined) origin = now;
+  elapsed = Math.min(duration, (now - origin) / 1000);
+  draw(elapsed);
+  if (elapsed < duration) requestAnimationFrame(play);
+  else replay.hidden = false;
+}
+replay.addEventListener("click", () => {
+  replay.hidden = true;
+  origin = undefined;
+  requestAnimationFrame(play);
+});
+window.addEventListener("resize", resize);
+resize();
+requestAnimationFrame(play);
+</script>
+</body>
+</html>

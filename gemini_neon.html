@@ -1,0 +1,1953 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>暁の一閃 — DAWN SLASH</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #020307;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+    cursor: pointer;
+  }
+  canvas {
+    display: block;
+    background: #020307;
+    box-shadow: 0 0 80px rgba(0, 0, 0, 0.9);
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const W = 1920;
+  const H = 1080;
+  const DURATION = 15.0;
+
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let scale = 1;
+
+  function resize() {
+    const ww = window.innerWidth;
+    const wh = window.innerHeight;
+    const aspect = W / H;
+    let cw, ch;
+    if (ww / wh > aspect) {
+      ch = wh;
+      cw = ch * aspect;
+    } else {
+      cw = ww;
+      ch = cw / aspect;
+    }
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    scale = canvas.width / W;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Deterministic PRNG (Mulberry32)
+  function createRNG(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Math & Easing
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const norm = (v, a, b) => clamp((v - a) / (b - a), 0, 1);
+  const easeOutQuad = t => 1 - (1 - t) * (1 - t);
+  const easeInQuad = t => t * t;
+  const easeInOutQuad = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const easeInOutCubic = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const easeOutExpo = t => t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+  const easeOutBack = t => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+  const smoothstep = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  // Pre-generated deterministic world elements
+  const rng = createRNG(20261122);
+
+  const stars = Array.from({ length: 150 }, () => ({
+    x: rng() * W,
+    y: rng() * H * 0.65,
+    r: 0.6 + rng() * 1.8,
+    phase: rng() * Math.PI * 2,
+    speed: 1.5 + rng() * 3.5
+  }));
+
+  const rainDrops = Array.from({ length: 220 }, () => ({
+    x: rng() * (W + 600) - 300,
+    y: rng() * H,
+    len: 35 + rng() * 75,
+    speed: 1450 + rng() * 1050,
+    alpha: 0.14 + rng() * 0.34,
+    z: 0.45 + rng() * 0.85
+  }));
+
+  const slowDrops = Array.from({ length: 130 }, () => ({
+    x: rng() * W,
+    y: rng() * H,
+    r: 1.4 + rng() * 4.2,
+    vx: -24 - rng() * 32,
+    vy: 28 + rng() * 56,
+    shimmer: rng() * Math.PI * 2,
+    depth: 0.35 + rng() * 1.15
+  }));
+
+  const clouds = Array.from({ length: 38 }, (_, i) => {
+    const side = i % 2 === 0 ? -1 : 1;
+    return {
+      baseX: W * 0.5 + side * (110 + rng() * 980),
+      baseY: 70 + rng() * 560,
+      rx: 220 + rng() * 360,
+      ry: 65 + rng() * 115,
+      side,
+      shade: 0.45 + rng() * 0.55,
+      layer: i % 3
+    };
+  });
+
+  const petalTemplates = Array.from({ length: 160 }, () => ({
+    initX: rng() * (W + 240) - 120,
+    initY: rng() * (H + 240) - 120,
+    z: 0.4 + rng() * 1.3,
+    size: 5 + rng() * 12,
+    initRot: rng() * Math.PI * 2,
+    rotSpeed: (rng() - 0.5) * 5.5,
+    initFlip: rng() * Math.PI * 2,
+    flipSpeed: 2 + rng() * 4.5,
+    vx: -110 - rng() * 210,
+    vy: 18 + rng() * 78,
+    isGold: rng() > 0.62,
+    seed: rng()
+  }));
+
+  const burstParticles = Array.from({ length: 240 }, () => {
+    const slashAngle = -0.36;
+    const spread = (rng() - 0.5) * 1.15;
+    const dir = rng() > 0.5 ? 1 : -1;
+    const angle = slashAngle + (dir < 0 ? Math.PI : 0) + spread * (rng() > 0.3 ? 0.38 : 1.75);
+    const speed = 280 + Math.pow(rng(), 0.72) * 2150;
+    const kindRand = rng();
+    return {
+      ox: W * 0.5 + (rng() - 0.5) * 540,
+      oy: H * 0.47 + (rng() - 0.5) * 220,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      drag: 1.65 + rng() * 2.15,
+      size: 3 + Math.pow(rng(), 2) * 24,
+      rot: rng() * Math.PI * 2,
+      rotV: (rng() - 0.5) * 12,
+      kind: kindRand < 0.32 ? 'ink' : (kindRand < 0.66 ? 'cyan' : (kindRand < 0.87 ? 'gold' : 'sakura')),
+      life: 0.75 + rng() * 2.4,
+      delay: rng() * 0.2
+    };
+  });
+
+  const ripples = Array.from({ length: 28 }, () => ({
+    x: rng() * W,
+    y: H * 0.79 + rng() * H * 0.2,
+    period: 0.75 + rng() * 1.25,
+    offset: rng() * 2,
+    maxR: 18 + rng() * 46
+  }));
+
+  const speedLines = Array.from({ length: 90 }, () => ({
+    angle: rng() * Math.PI * 2,
+    dist: 240 + rng() * 680,
+    len: 180 + rng() * 460,
+    width: 1.2 + rng() * 4.2,
+    speed: 4 + rng() * 8,
+    phase: rng() * 10
+  }));
+
+  // Dynamic simulation state
+  const SCARF_NODES = 18;
+  let scarfNodes = [];
+  let afterimages = [];
+  let petals = [];
+  let lastCutId = -1;
+
+  function placeScarf(ax, ay, dx, dy) {
+    scarfNodes = [];
+    for (let i = 0; i < SCARF_NODES; i++) {
+      scarfNodes.push({ x: ax + dx * i, y: ay + dy * i });
+    }
+  }
+
+  function resetDynamicState() {
+    placeScarf(645, 675, -18, -3);
+    afterimages = [];
+    petals = petalTemplates.map(p => ({
+      ...p,
+      x: p.initX,
+      y: p.initY,
+      rot: p.initRot,
+      flip: p.initFlip
+    }));
+    lastCutId = -1;
+  }
+  resetDynamicState();
+
+  function updateScarf(anchorX, anchorY, windX, windY, segLen, dt, t, stiff = 0.58) {
+    if (scarfNodes.length !== SCARF_NODES) {
+      placeScarf(anchorX, anchorY, -segLen, 0);
+    }
+    scarfNodes[0].x = anchorX;
+    scarfNodes[0].y = anchorY;
+    for (let i = 1; i < SCARF_NODES; i++) {
+      const prev = scarfNodes[i - 1];
+      const curr = scarfNodes[i];
+      const wave = Math.sin(t * 14 - i * 0.62) * (16 + i * 2.6);
+      const wave2 = Math.cos(t * 9.5 - i * 0.44) * (9 + i * 1.4);
+      curr.x += (windX + wave2 * 0.4) * dt;
+      curr.y += (windY + wave) * dt;
+
+      const dx = curr.x - prev.x;
+      const dy = curr.y - prev.y;
+      const d = Math.hypot(dx, dy) || 0.001;
+      const tx = prev.x + (dx / d) * segLen;
+      const ty = prev.y + (dy / d) * segLen;
+      curr.x = lerp(curr.x, tx, stiff);
+      curr.y = lerp(curr.y, ty, stiff);
+    }
+  }
+
+  function drawScarf(colorMain = '#c81d38', colorHighlight = '#ff5468', glow = 0, alpha = 1) {
+    if (scarfNodes.length < 3) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    const drawRibbon = (widthScale, fill) => {
+      const leftPts = [];
+      const rightPts = [];
+      for (let i = 0; i < SCARF_NODES; i++) {
+        const p = scarfNodes[i];
+        const next = scarfNodes[Math.min(i + 1, SCARF_NODES - 1)];
+        const prev = scarfNodes[Math.max(i - 1, 0)];
+        let tx = next.x - prev.x;
+        let ty = next.y - prev.y;
+        const len = Math.hypot(tx, ty) || 1;
+        tx /= len; ty /= len;
+        const nx = -ty, ny = tx;
+        const ratio = i / (SCARF_NODES - 1);
+        const w = (13 * (1 - ratio * 0.35) + Math.sin(ratio * Math.PI) * 10) * (1 - Math.pow(ratio, 3) * 0.85) * widthScale;
+        leftPts.push({ x: p.x + nx * w, y: p.y + ny * w });
+        rightPts.push({ x: p.x - nx * w, y: p.y - ny * w });
+      }
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) {
+        const xc = (leftPts[i - 1].x + leftPts[i].x) * 0.5;
+        const yc = (leftPts[i - 1].y + leftPts[i].y) * 0.5;
+        ctx.quadraticCurveTo(leftPts[i - 1].x, leftPts[i - 1].y, xc, yc);
+      }
+      const tip = scarfNodes[SCARF_NODES - 1];
+      ctx.lineTo(tip.x, tip.y);
+      for (let i = rightPts.length - 1; i >= 0; i--) {
+        const p = rightPts[i];
+        const prev = rightPts[Math.max(i - 1, 0)];
+        const xc = (p.x + prev.x) * 0.5;
+        const yc = (p.y + prev.y) * 0.5;
+        ctx.quadraticCurveTo(p.x, p.y, xc, yc);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+
+    if (glow > 0.01) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = glow * 0.38 * alpha;
+      drawRibbon(1.55, '#ff2a55');
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = alpha;
+    }
+
+    drawRibbon(1.0, colorMain);
+
+    ctx.beginPath();
+    ctx.moveTo(scarfNodes[0].x, scarfNodes[0].y);
+    for (let i = 1; i < SCARF_NODES; i++) {
+      ctx.lineTo(scarfNodes[i].x, scarfNodes[i].y - 3 * (1 - i / SCARF_NODES));
+    }
+    ctx.strokeStyle = colorHighlight;
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.65 * alpha;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Procedural fractal lightning bolt
+  function drawLightning(x1, y1, x2, y2, displace, seed, colorCore = '#ffffff', colorGlow = '#2ef2ff', width = 3, branches = 2) {
+    const lRng = createRNG(Math.floor(seed));
+    function buildSegs(ax, ay, bx, by, disp, depth) {
+      if (depth === 0 || disp < 4) return [[ax, ay, bx, by]];
+      const mx = (ax + bx) * 0.5 + (lRng() - 0.5) * disp;
+      const my = (ay + by) * 0.5 + (lRng() - 0.5) * disp;
+      return buildSegs(ax, ay, mx, my, disp * 0.56, depth - 1)
+        .concat(buildSegs(mx, my, bx, by, disp * 0.56, depth - 1));
+    }
+    const segs = buildSegs(x1, y1, x2, y2, displace, 5);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.globalCompositeOperation = 'lighter';
+
+    const strokePath = (w, col, a) => {
+      ctx.beginPath();
+      ctx.moveTo(segs[0][0], segs[0][1]);
+      for (let i = 0; i < segs.length; i++) ctx.lineTo(segs[i][2], segs[i][3]);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.globalAlpha = a;
+      ctx.stroke();
+    };
+
+    strokePath(width * 6.0, colorGlow, 0.16);
+    strokePath(width * 2.8, colorGlow, 0.45);
+    strokePath(width * 1.05, colorCore, 0.95);
+
+    if (branches > 0) {
+      for (let b = 0; b < branches; b++) {
+        const pick = segs[Math.floor(lRng() * segs.length * 0.7) + 2];
+        if (!pick) continue;
+        const ang = Math.atan2(y2 - y1, x2 - x1) + (lRng() - 0.5) * 1.4;
+        const blen = Math.hypot(x2 - x1, y2 - y1) * (0.22 + lRng() * 0.25);
+        drawLightning(
+          pick[0], pick[1],
+          pick[0] + Math.cos(ang) * blen,
+          pick[1] + Math.sin(ang) * blen,
+          displace * 0.45,
+          seed + (b + 1) * 997,
+          colorCore, colorGlow, width * 0.55, 0
+        );
+      }
+    }
+    ctx.restore();
+  }
+
+  // Tapered capsule segment using perpendicular normals (never twists at any angle!)
+  function drawTaperedSegment(x0, y0, x1, y1, r0, r1, fill) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 0.001;
+    const nx = -dy / len;
+    const ny = dx / len;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(x0 + nx * r0, y0 + ny * r0);
+    ctx.lineTo(x1 + nx * r1, y1 + ny * r1);
+    ctx.lineTo(x1 - nx * r1, y1 - ny * r1);
+    ctx.lineTo(x0 - nx * r0, y0 - ny * r0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x0, y0, r0, 0, Math.PI * 2);
+    ctx.arc(x1, y1, r1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Stylized Fox-Mask Ronin / Swordsman
+  function drawSwordsman(opts) {
+    const {
+      x, y, scale: sc = 1, rot = 0, pose = 'crouch',
+      cycle = 0, eyeGlow = 0, bladeGlow = 0,
+      swordOut = 0, slashProgress = 0,
+      silhouetteColor = '#070910',
+      rimColor = '#ff5a5f',
+      invert = false,
+      alpha = 1
+    } = opts;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(sc, sc);
+    ctx.globalAlpha = alpha;
+
+    const bodyCol = invert ? '#ffffff' : silhouetteColor;
+    const accentCol = invert ? '#000000' : '#d62839';
+
+    // Kinematics (origin = pelvis, feet ground near y = +88..+96)
+    let torsoLean = 0.28;
+    let headX = 24, headY = -88;
+    let lHip = -10, rHip = 10;
+    let lKneeX = -32, lKneeY = 46, lFootX = -75, lFootY = 88;
+    let rKneeX = 48, rKneeY = 36, rFootX = 42, rFootY = 88;
+    let swordAngle = -0.25;
+    let swordX = -4, swordY = -8;
+    let coatFlare = 1.0;
+
+    if (pose === 'crouch') {
+      const breath = Math.sin(cycle * 2.2) * 2.5;
+      const dip = opts.dip || 0;
+      torsoLean = 0.45 + dip * 0.35;
+      headX = 36 + dip * 18;
+      headY = -72 + breath + dip * 20;
+      lKneeX = -36; lKneeY = 34 + dip * 14; lFootX = -94; lFootY = 88;
+      rKneeX = 56; rKneeY = 28 + dip * 14; rFootX = 46; rFootY = 88;
+      swordAngle = -0.18 - dip * 0.14;
+      swordX = 10; swordY = -6 + dip * 8;
+      coatFlare = 1.15;
+    } else if (pose === 'run') {
+      const s = Math.sin(cycle);
+      const c = Math.cos(cycle);
+      torsoLean = 0.68;
+      headX = 54; headY = -62 + Math.abs(s) * 7;
+      lKneeX = s * 52;
+      lKneeY = 38 + c * 15;
+      lFootX = s * 84 - Math.max(0, -c) * 40;
+      lFootY = 82 + Math.max(0, c) * 18 - Math.max(0, -s) * 24;
+
+      rKneeX = -s * 52;
+      rKneeY = 38 - c * 15;
+      rFootX = -s * 84 - Math.max(0, c) * 40;
+      rFootY = 82 + Math.max(0, -c) * 18 - Math.max(0, s) * 24;
+
+      swordAngle = -0.34 + s * 0.07;
+      swordX = -14; swordY = -4;
+      coatFlare = 1.72;
+    } else if (pose === 'leap') {
+      torsoLean = 0.16;
+      headX = 18; headY = -90;
+      lKneeX = -20; lKneeY = 48; lFootX = -44; lFootY = 102;
+      rKneeX = 42; rKneeY = 18; rFootX = 16; rFootY = 66;
+      swordAngle = -0.42;
+      swordX = 4; swordY = -12;
+      coatFlare = 1.5;
+    } else if (pose === 'draw') {
+      const coil = opts.coil || 0;
+      torsoLean = 0.42 + coil * 0.24;
+      headX = 32 + coil * 10; headY = -80 + coil * 7;
+      lKneeX = -38; lKneeY = 42; lFootX = -80; lFootY = 92;
+      rKneeX = 50; rKneeY = 16; rFootX = 24; rFootY = 68;
+      swordAngle = -0.22 + coil * 0.12;
+      swordX = 18; swordY = -14;
+      coatFlare = 1.65;
+    } else if (pose === 'slashed') {
+      torsoLean = 0.52;
+      headX = 44; headY = -74;
+      lKneeX = -50; lKneeY = 44; lFootX = -102; lFootY = 92;
+      rKneeX = 56; rKneeY = 26; rFootX = 86; rFootY = 80;
+      swordAngle = -2.42 + slashProgress * 0.24;
+      swordX = 42; swordY = -26;
+      coatFlare = 2.05;
+    } else if (pose === 'stand') {
+      torsoLean = 0.04;
+      headX = 4; headY = -94;
+      lKneeX = -16; lKneeY = 46; lFootX = -22; lFootY = 94;
+      rKneeX = 18; rKneeY = 46; rFootX = 24; rFootY = 94;
+      swordAngle = 0.36;
+      swordX = -8; swordY = -6;
+      coatFlare = 0.92;
+    }
+
+    // Back leg (Hakama thigh + tapered shin)
+    drawTaperedSegment(lHip, 2, lKneeX, lKneeY, 17, 15, bodyCol);
+    drawTaperedSegment(lKneeX, lKneeY, lFootX, lFootY, 13, 6, bodyCol);
+    // Front leg
+    drawTaperedSegment(rHip, 2, rKneeX, rKneeY, 18, 16, bodyCol);
+    drawTaperedSegment(rKneeX, rKneeY, rFootX, rFootY, 14, 6, bodyCol);
+
+    // Flowing Haori / Coat Tails
+    const flutter1 = Math.sin(cycle * 3.1) * 16;
+    const flutter2 = Math.cos(cycle * 2.4) * 13;
+    ctx.beginPath();
+    ctx.moveTo(headX - 24, headY + 28);
+    ctx.quadraticCurveTo(-54 * coatFlare, -10 + flutter1 * 0.4, -106 * coatFlare, 42 + flutter1);
+    ctx.lineTo(-76 * coatFlare, 74 + flutter2);
+    ctx.quadraticCurveTo(-28 * coatFlare, 32, 12, 22);
+    ctx.closePath();
+    ctx.fillStyle = bodyCol;
+    ctx.fill();
+
+    if (!invert) {
+      ctx.beginPath();
+      ctx.moveTo(headX - 20, headY + 26);
+      ctx.quadraticCurveTo(-50 * coatFlare, -8 + flutter1 * 0.4, -104 * coatFlare, 42 + flutter1);
+      ctx.strokeStyle = rimColor;
+      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 0.55 * alpha;
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
+    }
+
+    // Torso
+    ctx.beginPath();
+    ctx.moveTo(-20, 14);
+    ctx.lineTo(headX - 22, headY + 24);
+    ctx.lineTo(headX + 18, headY + 32);
+    ctx.lineTo(24, 14);
+    ctx.closePath();
+    ctx.fillStyle = bodyCol;
+    ctx.fill();
+
+    // Obi (crimson sash)
+    ctx.beginPath();
+    ctx.moveTo(-22, 3);
+    ctx.lineTo(24, 6);
+    ctx.lineTo(22, 18);
+    ctx.lineTo(-20, 15);
+    ctx.closePath();
+    ctx.fillStyle = accentCol;
+    ctx.fill();
+
+    // Head + Kitsune Mask
+    ctx.save();
+    ctx.translate(headX, headY);
+    ctx.rotate(torsoLean * 0.26);
+
+    // Trailing ponytail hair
+    ctx.beginPath();
+    ctx.moveTo(-10, -12);
+    ctx.quadraticCurveTo(-48, -24 + flutter2 * 0.3, -72 - coatFlare * 14, -4 + flutter1 * 0.55);
+    ctx.quadraticCurveTo(-42, 4, -12, 6);
+    ctx.closePath();
+    ctx.fillStyle = bodyCol;
+    ctx.fill();
+
+    // Cranium
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, 0, Math.PI * 2);
+    ctx.fillStyle = bodyCol;
+    ctx.fill();
+
+    if (pose !== 'stand') {
+      // Back fox ear
+      ctx.beginPath();
+      ctx.moveTo(-6, -18);
+      ctx.lineTo(2, -39);
+      ctx.lineTo(10, -18);
+      ctx.closePath();
+      ctx.fillStyle = invert ? '#000000' : '#d5ccc0';
+      ctx.fill();
+
+      // Main white porcelain Kitsune mask
+      ctx.beginPath();
+      ctx.moveTo(4, -22);
+      ctx.lineTo(14, -42);
+      ctx.lineTo(21, -18);
+      ctx.lineTo(29, -4);
+      ctx.lineTo(18, 16);
+      ctx.lineTo(2, 14);
+      ctx.closePath();
+      ctx.fillStyle = invert ? '#000000' : '#f4efe6';
+      ctx.fill();
+
+      // Red Kitsune ear accent
+      ctx.beginPath();
+      ctx.moveTo(14, -36);
+      ctx.lineTo(17, -21);
+      ctx.lineTo(12, -21);
+      ctx.closePath();
+      ctx.fillStyle = accentCol;
+      ctx.fill();
+
+      // Slit eye
+      ctx.beginPath();
+      ctx.moveTo(11, -5);
+      ctx.lineTo(22, -8);
+      ctx.lineTo(18, -2);
+      ctx.closePath();
+      ctx.fillStyle = eyeGlow > 0.05 ? '#80ffff' : '#111111';
+      ctx.fill();
+
+      if (eyeGlow > 0.02) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const grad = ctx.createRadialGradient(17, -5, 1, 17, -5, 28 * eyeGlow);
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(0.3, 'rgba(60,240,255,0.85)');
+        grad.addColorStop(1, 'rgba(0,180,255,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(17, -5, 28 * eyeGlow, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(180, 255, 255, ${eyeGlow})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(17 - 95 * eyeGlow, -5 - 12 * eyeGlow);
+        ctx.lineTo(17 + 115 * eyeGlow, -5 + 14 * eyeGlow);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 255, 255, ${eyeGlow})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(17, -5 - 30 * eyeGlow);
+        ctx.lineTo(17, -5 + 30 * eyeGlow);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else {
+      // Mask worn tilted on side of head (3/4 back view)
+      ctx.beginPath();
+      ctx.moveTo(12, -20);
+      ctx.lineTo(24, -38);
+      ctx.lineTo(26, -12);
+      ctx.lineTo(16, 4);
+      ctx.closePath();
+      ctx.fillStyle = '#e8dfd5';
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Katana & Sheath
+    ctx.save();
+    ctx.translate(swordX, swordY);
+    ctx.rotate(swordAngle);
+
+    // Saya (sheath)
+    ctx.beginPath();
+    ctx.moveTo(-145, -3);
+    ctx.quadraticCurveTo(-60, -8, 12, -2);
+    ctx.lineTo(12, 5);
+    ctx.quadraticCurveTo(-60, 0, -145, 4);
+    ctx.closePath();
+    ctx.fillStyle = invert ? '#000000' : '#131622';
+    ctx.fill();
+
+    // Exposed Blade
+    if (swordOut > 0.01) {
+      const len = swordOut > 1 ? 198 : 198 * swordOut;
+      const startX = swordOut > 1 ? 22 : 10;
+
+      if (bladeGlow > 0.01) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.beginPath();
+        ctx.moveTo(startX, -2);
+        ctx.quadraticCurveTo(startX + len * 0.55, -14, startX + len, -6);
+        ctx.strokeStyle = `rgba(50, 235, 255, ${bladeGlow * 0.7})`;
+        ctx.lineWidth = 16 * bladeGlow;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${bladeGlow})`;
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(startX, -3);
+      ctx.quadraticCurveTo(startX + len * 0.55, -13, startX + len, -5);
+      ctx.quadraticCurveTo(startX + len * 0.55, -6, startX, 3);
+      ctx.closePath();
+      ctx.fillStyle = invert ? '#000000' : '#eefcff';
+      ctx.fill();
+    }
+
+    // Hilt (Tsuka) & Guard (Tsuba)
+    const hiltOffset = swordOut > 0 && swordOut <= 1 ? swordOut * 38 : 0;
+    ctx.save();
+    ctx.translate(12 + hiltOffset, 0);
+    ctx.fillStyle = '#e6b85c';
+    ctx.fillRect(-3, -11, 6, 22);
+    ctx.fillStyle = accentCol;
+    ctx.fillRect(3, -4, 38, 8);
+    ctx.restore();
+
+    // Tsuba glint
+    if (opts.tsubaGlint > 0.01) {
+      const g = opts.tsubaGlint;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(12 + hiltOffset, 0);
+      const rg = ctx.createRadialGradient(0, 0, 1, 0, 0, 56 * g);
+      rg.addColorStop(0, 'rgba(255,255,255,1)');
+      rg.addColorStop(0.25, 'rgba(110,245,255,0.9)');
+      rg.addColorStop(0.6, 'rgba(255,210,100,0.4)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56 * g, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(255,255,255,${g})`;
+      for (let a = 0; a < 2; a++) {
+        ctx.save();
+        ctx.rotate(a * Math.PI * 0.5 + 0.15);
+        ctx.beginPath();
+        ctx.moveTo(-135 * g, 0);
+        ctx.quadraticCurveTo(0, -4 * g, 135 * g, 0);
+        ctx.quadraticCurveTo(0, 4 * g, -135 * g, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Arm reaching toward hilt
+    const handX = swordX + Math.cos(swordAngle) * 24;
+    const handY = swordY + Math.sin(swordAngle) * 24;
+    const elbowX = (headX + handX) * 0.5 - 12;
+    const elbowY = (headY + 34 + handY) * 0.5 + 14;
+    drawTaperedSegment(headX - 6, headY + 34, elbowX, elbowY, 9.5, 8, bodyCol);
+    drawTaperedSegment(elbowX, elbowY, handX, handY, 8, 6, bodyCol);
+
+    ctx.restore();
+  }
+
+  // 3D Perspective Torii Corridor with exact depth sorting (farthest -> nearest)
+  function drawToriiCorridor(travelDist) {
+    const vpX = W * 0.54;
+    const vpY = H * 0.52;
+    const gateCount = 16;
+    const spacing = 1.0;
+
+    // Ground perspective plane
+    const groundGrad = ctx.createLinearGradient(0, vpY, 0, H);
+    groundGrad.addColorStop(0, '#070a14');
+    groundGrad.addColorStop(0.4, '#0f1424');
+    groundGrad.addColorStop(1, '#1a1220');
+    ctx.fillStyle = groundGrad;
+    ctx.fillRect(-300, vpY, W + 600, H - vpY + 300);
+
+    // Wet path reflection
+    const pathGrad = ctx.createLinearGradient(0, vpY, 0, H);
+    pathGrad.addColorStop(0, 'rgba(220, 45, 65, 0.08)');
+    pathGrad.addColorStop(0.5, 'rgba(180, 35, 60, 0.22)');
+    pathGrad.addColorStop(1, 'rgba(70, 220, 255, 0.25)');
+    ctx.beginPath();
+    ctx.moveTo(vpX - 18, vpY);
+    ctx.lineTo(vpX + 18, vpY);
+    ctx.lineTo(vpX + 700, H + 180);
+    ctx.lineTo(vpX - 700, H + 180);
+    ctx.closePath();
+    ctx.fillStyle = pathGrad;
+    ctx.fill();
+
+    // Build and strictly sort gates by z descending (painter's algorithm)
+    const gates = [];
+    const offset = travelDist % spacing;
+    for (let i = 0; i < gateCount; i++) {
+      let z = i * spacing - offset;
+      if (z < 0.14) z += gateCount * spacing;
+      gates.push({ i, z });
+    }
+    gates.sort((a, b) => b.z - a.z);
+
+    for (let k = 0; k < gates.length; k++) {
+      const { i, z } = gates[k];
+      const persp = 1.65 / z;
+      const gw = 540 * persp;
+      const gh = 620 * persp;
+      const gx = vpX;
+      const gy = vpY + 215 * persp;
+
+      const fog = clamp(1 - z / (gateCount * 0.88), 0, 1);
+      const r = Math.round(lerp(18, 215, fog));
+      const g = Math.round(lerp(20, 36, fog));
+      const b = Math.round(lerp(38, 48, fog));
+      const col = `rgb(${r},${g},${b})`;
+      const darkCol = `rgb(${Math.round(r * 0.22)},${Math.round(g * 0.22)},${Math.round(b * 0.3)})`;
+
+      const pillarW = Math.max(2, 42 * persp);
+      const leftX = gx - gw * 0.5;
+      const rightX = gx + gw * 0.5;
+      const topY = gy - gh;
+
+      ctx.save();
+      // Pillars
+      ctx.fillStyle = col;
+      ctx.fillRect(leftX - pillarW * 0.5, topY + gh * 0.12, pillarW, gh * 0.88);
+      ctx.fillRect(rightX - pillarW * 0.5, topY + gh * 0.12, pillarW, gh * 0.88);
+
+      // Stone bases
+      ctx.fillStyle = darkCol;
+      ctx.fillRect(leftX - pillarW * 0.65, gy - gh * 0.12, pillarW * 1.3, gh * 0.12);
+      ctx.fillRect(rightX - pillarW * 0.65, gy - gh * 0.12, pillarW * 1.3, gh * 0.12);
+
+      // Nuki beam
+      const nukiY = topY + gh * 0.22;
+      const nukiH = Math.max(2, 34 * persp);
+      ctx.fillStyle = col;
+      ctx.fillRect(leftX - gw * 0.16, nukiY, gw * 1.32, nukiH);
+
+      // Kasagi curved top lintel
+      const kasagiH = Math.max(3, 52 * persp);
+      ctx.beginPath();
+      ctx.moveTo(leftX - gw * 0.28, topY + kasagiH * 0.2);
+      ctx.quadraticCurveTo(gx, topY + kasagiH * 0.85, rightX + gw * 0.28, topY + kasagiH * 0.2);
+      ctx.lineTo(rightX + gw * 0.23, topY + kasagiH * 1.35);
+      ctx.quadraticCurveTo(gx, topY + kasagiH * 1.7, leftX - gw * 0.23, topY + kasagiH * 1.35);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+
+      // Dark cap
+      ctx.beginPath();
+      ctx.moveTo(leftX - gw * 0.3, topY);
+      ctx.quadraticCurveTo(gx, topY + kasagiH * 0.65, rightX + gw * 0.3, topY);
+      ctx.lineTo(rightX + gw * 0.27, topY + kasagiH * 0.45);
+      ctx.quadraticCurveTo(gx, topY + kasagiH * 1.0, leftX - gw * 0.27, topY + kasagiH * 0.45);
+      ctx.closePath();
+      ctx.fillStyle = darkCol;
+      ctx.fill();
+
+      // Center plaque
+      ctx.fillStyle = darkCol;
+      ctx.fillRect(gx - pillarW * 0.55, topY + gh * 0.13, pillarW * 1.1, gh * 0.13);
+
+      // Rim highlight
+      if (fog > 0.35) {
+        ctx.fillStyle = `rgba(255, 165, 145, ${(fog - 0.35) * 0.35})`;
+        ctx.fillRect(leftX + pillarW * 0.35, topY + gh * 0.14, pillarW * 0.18, gh * 0.74);
+        ctx.fillRect(rightX - pillarW * 0.53, topY + gh * 0.14, pillarW * 0.18, gh * 0.74);
+      }
+
+      // Stone Lantern glow
+      if (i % 2 === 0 && fog > 0.2) {
+        const lanX = i % 4 === 0 ? leftX - gw * 0.28 : rightX + gw * 0.28;
+        const lanY = gy - gh * 0.24;
+        const glowR = 56 * persp;
+        ctx.globalCompositeOperation = 'lighter';
+        const lg = ctx.createRadialGradient(lanX, lanY, 1, lanX, lanY, glowR);
+        lg.addColorStop(0, `rgba(255, 220, 130, ${0.85 * fog})`);
+        lg.addColorStop(0.4, `rgba(255, 110, 40, ${0.35 * fog})`);
+        lg.addColorStop(1, 'rgba(255, 60, 0, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(lanX, lanY, glowR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Giant Moon (cleaves diagonally after climax!)
+  function drawMoon(cx, cy, radius, splitAmount, dawnFactor, crimsonFactor) {
+    ctx.save();
+
+    ctx.globalCompositeOperation = 'lighter';
+    const haloR = radius * (2.2 + splitAmount * 0.7);
+    const halo = ctx.createRadialGradient(cx, cy, radius * 0.65, cx, cy, haloR);
+    if (crimsonFactor > 0.5) {
+      halo.addColorStop(0, `rgba(255, 85, 65, ${0.42 * (1 - dawnFactor * 0.7)})`);
+      halo.addColorStop(0.45, `rgba(180, 25, 55, ${0.22 * (1 - dawnFactor * 0.7)})`);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+    } else {
+      halo.addColorStop(0, `rgba(255, 220, 160, ${0.35 * (1 - dawnFactor * 0.5)})`);
+      halo.addColorStop(0.5, `rgba(120, 180, 255, ${0.14 * (1 - dawnFactor * 0.5)})`);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+    }
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+
+    const angle = -0.36;
+    const sep = splitAmount * 52;
+    const slide = splitAmount * 75;
+
+    const drawHalf = (side) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.translate(side * slide, side * sep);
+
+      ctx.beginPath();
+      if (side < 0) {
+        ctx.rect(-radius * 1.5, -radius * 1.5, radius * 3, radius * 1.5);
+      } else {
+        ctx.rect(-radius * 1.5, 0, radius * 3, radius * 1.5);
+      }
+      ctx.clip();
+
+      const grad = ctx.createRadialGradient(-radius * 0.2, -radius * 0.2, radius * 0.1, 0, 0, radius);
+      const g1 = Math.round(lerp(246, 210, crimsonFactor));
+      const b1 = Math.round(lerp(225, 165, crimsonFactor));
+      const r2 = Math.round(lerp(235, 225, crimsonFactor));
+      const g2 = Math.round(lerp(185, 65, crimsonFactor));
+      const b2 = Math.round(lerp(130, 58, crimsonFactor));
+
+      grad.addColorStop(0, `rgb(255,${g1},${b1})`);
+      grad.addColorStop(0.68, `rgb(${r2},${g2},${b2})`);
+      grad.addColorStop(1, `rgb(${Math.round(r2 * 0.72)},${Math.round(g2 * 0.45)},${Math.round(b2 * 0.48)})`);
+
+      ctx.globalAlpha = clamp(1 - dawnFactor * 0.85, 0, 1);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.globalAlpha = 0.08 * (1 - dawnFactor);
+      ctx.fillStyle = '#3a0b12';
+      ctx.beginPath(); ctx.arc(-radius * 0.28, -radius * 0.18, radius * 0.26, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(radius * 0.22, radius * 0.25, radius * 0.34, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(radius * 0.32, -radius * 0.28, radius * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    };
+
+    drawHalf(-1);
+    drawHalf(1);
+
+    if (splitAmount >= 0.001) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.globalCompositeOperation = 'lighter';
+      const crackGrad = ctx.createLinearGradient(0, -sep * 1.4, 0, sep * 1.4);
+      crackGrad.addColorStop(0, 'rgba(60, 235, 255, 0)');
+      crackGrad.addColorStop(0.5, `rgba(220, 255, 255, ${clamp(splitAmount * 1.5, 0, 1) * (1 - dawnFactor * 0.6)})`);
+      crackGrad.addColorStop(1, 'rgba(255, 190, 90, 0)');
+      ctx.fillStyle = crackGrad;
+      ctx.fillRect(-radius * 1.6, -sep * 1.4, radius * 3.2, sep * 2.8);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // Tapered anime crescent slash & shockwaves (Climax: 8.8s - 11.4s)
+  function drawClimaxSlash(t) {
+    const st = t - 8.80;
+    if (st < 0 || st > 3.2) return;
+
+    const fade = 1 - smoothstep(1.3, 3.0, st);
+
+    ctx.save();
+    ctx.translate(W * 0.5, H * 0.48);
+    ctx.rotate(-0.36);
+
+    // 1. Razor-sharp primary cleave line
+    const lineWidth = (1 - easeOutExpo(clamp(st / 0.9, 0, 1))) * 105 + 4;
+    ctx.globalCompositeOperation = 'lighter';
+    const gLine = ctx.createLinearGradient(0, -lineWidth * 2, 0, lineWidth * 2);
+    gLine.addColorStop(0, 'rgba(20, 210, 255, 0)');
+    gLine.addColorStop(0.35, `rgba(60, 235, 255, ${0.75 * fade})`);
+    gLine.addColorStop(0.5, `rgba(255, 255, 255, ${1.0 * fade})`);
+    gLine.addColorStop(0.65, `rgba(255, 210, 100, ${0.75 * fade})`);
+    gLine.addColorStop(1, 'rgba(255, 110, 40, 0)');
+    ctx.fillStyle = gLine;
+    ctx.fillRect(-1600, -lineWidth * 2, 3200, lineWidth * 4);
+
+    // 2. Properly tapered Sumi-e + Electric Crescent Arc
+    const arcProg = easeOutExpo(clamp(st / 0.55, 0, 1));
+    const spanX = 680 + arcProg * 580;
+    const archH = 260 + arcProg * 140;
+    const maxThick = (1 - smoothstep(0.28, 2.2, st)) * 165;
+
+    if (maxThick > 2) {
+      // Bold sumi-e ink crescent tapering cleanly to both tips
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.beginPath();
+      ctx.moveTo(-spanX, 40);
+      ctx.quadraticCurveTo(0, -archH - maxThick * 0.65, spanX, 40);
+      ctx.quadraticCurveTo(0, -archH + maxThick * 0.85, -spanX, 40);
+      ctx.closePath();
+      ctx.fillStyle = '#050812';
+      ctx.fill();
+
+      // Multi-layered energy ribbons along crescent
+      ctx.globalCompositeOperation = 'lighter';
+      const colors = ['#00d4ff', '#ffffff', '#ffd166', '#ff4d6d'];
+      for (let k = 0; k < 4; k++) {
+        const yOff = (k - 1.5) * 24;
+        ctx.beginPath();
+        const steps = 44;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = lerp(-spanX * 0.98, spanX * 0.98, u);
+          const arch = Math.sin(u * Math.PI);
+          const wave = Math.sin(u * 14 - st * 22 + k * 1.4) * 20 * arch;
+          const y = 40 - arch * (archH - yOff) + wave;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = colors[k];
+        ctx.lineWidth = (k === 1 ? 12 : 22) * (1 - smoothstep(0.35, 2.4, st));
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = (k === 1 ? 0.95 : 0.52) * fade;
+        ctx.stroke();
+      }
+    }
+
+    // 3. Expanding Shockwave Rings
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      const rt = clamp((st - rIdx * 0.08) / 1.1, 0, 1);
+      if (rt <= 0 || rt >= 1) continue;
+      const rx = easeOutExpo(rt) * (900 + rIdx * 320);
+      const ry = easeOutExpo(rt) * (240 + rIdx * 90);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = rIdx === 0 ? '#ffffff' : (rIdx === 1 ? '#48f0ff' : '#ffba52');
+      ctx.lineWidth = (1 - rt) * (22 - rIdx * 5);
+      ctx.globalAlpha = (1 - rt) * 0.85;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // 4. Crackling Lightning along slash axis
+    if (st < 1.35) {
+      const bolts = st < 0.45 ? 5 : 2;
+      for (let b = 0; b < bolts; b++) {
+        const frameSeed = Math.floor(t * 24) * 131 + b * 777;
+        const spreadY = (b - (bolts - 1) * 0.5) * 90;
+        drawLightning(
+          100, H * 0.66 + spreadY,
+          W - 100, H * 0.28 + spreadY,
+          160 * (1 - st * 0.5),
+          frameSeed,
+          '#ffffff',
+          b % 2 === 0 ? '#2ef2ff' : '#ffbe55',
+          4.2 * (1 - st * 0.55),
+          2
+        );
+      }
+    }
+  }
+
+  // Dawn God Rays
+  function drawGodRays(cx, cy, intensity, t) {
+    if (intensity <= 0.01) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const rayCount = 14;
+    for (let i = 0; i < rayCount; i++) {
+      const baseAngle = -Math.PI * 0.92 + (i / (rayCount - 1)) * Math.PI * 0.84;
+      const sway = Math.sin(t * 0.6 + i * 1.7) * 0.03;
+      const a = baseAngle + sway;
+      const spread = 0.045 + (i % 3) * 0.022;
+      const len = 1800;
+
+      const grad = ctx.createRadialGradient(cx, cy, 40, cx, cy, len);
+      grad.addColorStop(0, `rgba(255, 240, 195, ${0.26 * intensity})`);
+      grad.addColorStop(0.4, `rgba(255, 175, 95, ${0.12 * intensity})`);
+      grad.addColorStop(1, 'rgba(255, 120, 60, 0)');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a - spread) * len, cy + Math.sin(a - spread) * len);
+      ctx.lineTo(cx + Math.cos(a + spread) * len, cy + Math.sin(a + spread) * len);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Soft Elliptical Painted Clouds (properly scaled unit gradient so no hard edge!)
+  function drawClouds(t, partAmount, dawnFactor, flash) {
+    const baseR = Math.round(lerp(14 + flash * 80, 120, dawnFactor));
+    const baseG = Math.round(lerp(18 + flash * 90, 72, dawnFactor));
+    const baseB = Math.round(lerp(36 + flash * 120, 96, dawnFactor));
+    const rimR = Math.round(lerp(45 + flash * 140, 255, dawnFactor));
+    const rimG = Math.round(lerp(35 + flash * 150, 178, dawnFactor));
+    const rimB = Math.round(lerp(65 + flash * 180, 125, dawnFactor));
+
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      const push = easeInOutCubic(partAmount) * 1180 * c.side;
+      const cx = c.baseX + Math.sin(t * 0.25 + i) * 35 + push;
+      const cy = c.baseY - easeOutQuad(partAmount) * 140 * (c.layer * 0.3 + 0.5);
+
+      if (cx < -c.rx * 1.5 || cx > W + c.rx * 1.5) continue;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(c.rx, c.ry);
+      const g = ctx.createRadialGradient(0, -0.1, 0.08, 0, 0, 1);
+      g.addColorStop(0, `rgba(${baseR},${baseG},${baseB},${0.8 * c.shade})`);
+      g.addColorStop(0.58, `rgba(${baseR},${baseG},${baseB},${0.45 * c.shade})`);
+      g.addColorStop(0.84, `rgba(${rimR},${rimG},${rimB},${(0.14 + dawnFactor * 0.22) * c.shade})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Sakura Petal or Golden Ember
+  function drawPetal(x, y, size, rot, flip, isGold, alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, Math.max(0.2, Math.abs(Math.cos(flip))));
+    ctx.globalAlpha = alpha;
+
+    if (isGold) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = '#ffd97d';
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.lineTo(size * 0.55, 0);
+      ctx.lineTo(0, size);
+      ctx.lineTo(-size * 0.55, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#ffb3c6';
+      ctx.beginPath();
+      ctx.moveTo(0, size);
+      ctx.bezierCurveTo(-size * 0.9, size * 0.3, -size * 0.8, -size * 0.8, -size * 0.18, -size);
+      ctx.lineTo(0, -size * 0.65);
+      ctx.lineTo(size * 0.18, -size);
+      ctx.bezierCurveTo(size * 0.8, -size * 0.8, size * 0.9, size * 0.3, 0, size);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Energy Gathering into Hilt (Slow-mo: 7.0s - 8.78s)
+  function drawChargeEnergy(cx, cy, charge, t) {
+    if (charge <= 0.01) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const pulse = 1 + Math.sin(t * 48) * 0.14;
+    const r = (25 + charge * 95) * pulse;
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${charge})`);
+    grad.addColorStop(0.25, `rgba(70, 240, 255, ${charge * 0.85})`);
+    grad.addColorStop(0.6, `rgba(255, 80, 110, ${charge * 0.35})`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    const threads = 36;
+    for (let i = 0; i < threads; i++) {
+      const a = (i / threads) * Math.PI * 2 + Math.sin(i * 3.1) * 0.2;
+      const cycle = (t * (1.8 + (i % 4) * 0.5) + i * 0.19) % 1;
+      const dist = (1 - easeInQuad(cycle)) * (420 + (i % 3) * 160);
+      const len = 35 + charge * 90;
+      ctx.strokeStyle = i % 3 === 0 ? '#ffffff' : (i % 3 === 1 ? '#44eeff' : '#ffcb6b');
+      ctx.lineWidth = (1 + (i % 2) * 2) * charge;
+      ctx.globalAlpha = Math.sin(cycle * Math.PI) * charge * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist);
+      ctx.lineTo(cx + Math.cos(a) * (dist + len), cy + Math.sin(a) * (dist + len));
+      ctx.stroke();
+    }
+
+    for (let k = 0; k < 2; k++) {
+      const rc = (t * 2.4 + k * 0.5) % 1;
+      const rr = (1 - rc) * 320 * (0.4 + charge * 0.8);
+      ctx.strokeStyle = k === 0 ? '#70f5ff' : '#ffffff';
+      ctx.lineWidth = 3 * rc;
+      ctx.globalAlpha = Math.sin(rc * Math.PI) * charge * 0.7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Impact Frames (8.80s - 9.06s)
+  function drawImpactFrame(t) {
+    const dt = t - 8.80;
+    if (dt < 0.065) {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.48);
+      ctx.rotate(-0.36);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-1500, -5, 3000, 10);
+      ctx.beginPath();
+      ctx.moveTo(-280, 0); ctx.lineTo(0, -45); ctx.lineTo(280, 0); ctx.lineTo(0, 45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    if (dt < 0.14) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.48);
+      ctx.fillStyle = '#000000';
+      for (let i = 0; i < 48; i++) {
+        const a = (i / 48) * Math.PI * 2 + 0.1;
+        const inner = 260 + (i % 5) * 90;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a - 0.025) * 1400, Math.sin(a - 0.025) * 1400);
+        ctx.lineTo(Math.cos(a) * inner, Math.sin(a) * inner);
+        ctx.lineTo(Math.cos(a + 0.025) * 1400, Math.sin(a + 0.025) * 1400);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.rotate(-0.36);
+      ctx.fillRect(-1500, -42, 3000, 84);
+      ctx.restore();
+
+      drawSwordsman({
+        x: W * 0.58, y: H * 0.50, scale: 2.35, rot: -0.18,
+        pose: 'slashed', cycle: 0, swordOut: 1.5, slashProgress: 0.6,
+        silhouetteColor: '#000000', invert: false
+      });
+      return;
+    }
+    if (dt < 0.21) {
+      ctx.fillStyle = '#060c1a';
+      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = '#ff1e56';
+      ctx.beginPath(); ctx.arc(W * 0.5 - 24, H * 0.46 + 10, 320, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#00f5ff';
+      ctx.beginPath(); ctx.arc(W * 0.5 + 24, H * 0.46 - 10, 320, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      drawSwordsman({
+        x: W * 0.60, y: H * 0.49, scale: 2.25, rot: -0.15,
+        pose: 'slashed', cycle: 0.2, swordOut: 1.5, slashProgress: 0.8,
+        invert: true
+      });
+
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.48);
+      ctx.rotate(-0.36);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-1500, -26, 3000, 52);
+      ctx.restore();
+      return;
+    }
+    const f = 1 - clamp((dt - 0.21) / 0.05, 0, 1);
+    ctx.fillStyle = `rgb(255, ${Math.round(240 + f * 15)}, ${Math.round(200 + f * 55)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Main Animation Loop
+  let startTime = performance.now();
+  let lastFrameTime = startTime;
+  let prevT = 0;
+
+  canvas.addEventListener('click', () => {
+    startTime = performance.now();
+    prevT = 0;
+    resetDynamicState();
+  });
+
+  function render(now) {
+    requestAnimationFrame(render);
+
+    const rawDt = Math.min((now - lastFrameTime) / 1000, 0.05);
+    lastFrameTime = now;
+
+    const elapsed = (now - startTime) / 1000;
+    const t = elapsed % DURATION;
+
+    if (t < prevT) {
+      resetDynamicState();
+    }
+    prevT = t;
+
+    // Detect hard scene cuts to prevent scarf stretching across screen
+    const cutId = t < 2.6 ? 0 : (t < 8.8 ? 1 : (t < 11.4 ? 2 : 3));
+    if (cutId !== lastCutId) {
+      if (cutId === 0) placeScarf(645, 675, -18, -3);
+      else if (cutId === 1) { placeScarf(W * 0.44 + 25, H * 0.71 - 75, -22, -4); afterimages = []; }
+      else if (cutId === 2) placeScarf(W * 0.56 + 10, H * 0.48 - 65, -22, 8);
+      else if (cutId === 3) placeScarf(W * 0.5 - 6, H * 0.42 - 92, -18, -4);
+      lastCutId = cutId;
+    }
+
+    const timeScale = (t >= 6.2 && t < 8.8) ? lerp(0.18, 0.05, norm(t, 6.2, 8.6)) : 1.0;
+    const simDt = rawDt * timeScale;
+
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    // =========================================================================
+    // IMPACT FRAMES OVERRIDE (8.80s - 9.06s)
+    // =========================================================================
+    if (t >= 8.80 && t < 9.06) {
+      drawImpactFrame(t);
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.fillRect(0, H - 3, W * (t / DURATION), 3);
+      ctx.restore();
+      return;
+    }
+
+    // =========================================================================
+    // CAMERA RIG
+    // =========================================================================
+    let camX = W * 0.5;
+    let camY = H * 0.5;
+    let camZoom = 1.0;
+    let camRot = 0;
+    let shake = 0;
+
+    if (t < 2.6) {
+      const p = easeInOutQuad(norm(t, 0, 2.4));
+      camZoom = lerp(1.0, 1.24, p);
+      camX = lerp(W * 0.5, W * 0.42, p);
+      camY = lerp(H * 0.5, H * 0.58, p);
+      if (t > 2.45) shake = (t - 2.45) * 35;
+    } else if (t < 5.5) {
+      const p = norm(t, 2.6, 5.5);
+      camZoom = 1.05 + Math.sin(t * 7) * 0.03 + p * 0.12;
+      camRot = Math.sin(t * 2.2) * 0.08 - 0.045 * p;
+      shake = 5 + p * 8.5;
+      if (t < 2.95) shake += (1 - norm(t, 2.6, 2.95)) * 26;
+    } else if (t < 6.3) {
+      const p = easeOutCubic(norm(t, 5.5, 6.3));
+      camZoom = lerp(1.18, 0.96, p);
+      camRot = lerp(-0.08, 0.04, p);
+      shake = (1 - p) * 16;
+    } else if (t < 8.8) {
+      const p = easeInOutCubic(norm(t, 6.3, 8.75));
+      camZoom = lerp(0.96, 1.38, Math.pow(p, 1.5));
+      camX = lerp(W * 0.5, W * 0.49, p);
+      camY = lerp(H * 0.5, H * 0.48, p);
+      camRot = lerp(0.04, -0.05, p);
+      if (t > 7.8) shake = norm(t, 7.8, 8.75) * 5.5;
+    } else if (t < 11.4) {
+      const p = easeOutExpo(norm(t, 9.06, 11.4));
+      camZoom = lerp(1.26, 1.0, p);
+      camRot = lerp(-0.10, 0, p);
+      shake = (1 - easeOutQuad(norm(t, 9.06, 10.7))) * 42;
+    } else {
+      const p = easeOutCubic(norm(t, 11.4, 15.0));
+      camZoom = lerp(1.06, 1.0, p);
+      camY = lerp(H * 0.52, H * 0.50, p);
+    }
+
+    const shakeX = shake > 0 ? Math.sin(t * 143.7) * Math.cos(t * 89.3) * shake : 0;
+    const shakeY = shake > 0 ? Math.cos(t * 127.1) * Math.sin(t * 97.9) * shake : 0;
+
+    ctx.save();
+    ctx.translate(W * 0.5 + shakeX, H * 0.5 + shakeY);
+    ctx.rotate(camRot);
+    ctx.scale(camZoom, camZoom);
+    ctx.translate(-camX, -camY);
+
+    // =========================================================================
+    // SKY & ATMOSPHERE
+    // =========================================================================
+    const dawnFactor = smoothstep(9.5, 13.6, t);
+    const stormFlash = (t > 1.82 && t < 1.98) ? (1 - Math.abs(t - 1.90) / 0.08) * 0.65
+                     : (t > 4.4 && t < 4.56) ? (1 - Math.abs(t - 4.48) / 0.08) * 0.55
+                     : 0;
+
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+    if (dawnFactor < 0.01) {
+      skyGrad.addColorStop(0, '#040610');
+      skyGrad.addColorStop(0.55, '#0b1024');
+      skyGrad.addColorStop(1, '#1a1124');
+    } else {
+      skyGrad.addColorStop(0, `rgb(${Math.round(lerp(4, 24, dawnFactor))},${Math.round(lerp(6, 44, dawnFactor))},${Math.round(lerp(16, 98, dawnFactor))})`);
+      skyGrad.addColorStop(0.52, `rgb(${Math.round(lerp(11, 185, dawnFactor))},${Math.round(lerp(16, 86, dawnFactor))},${Math.round(lerp(36, 96, dawnFactor))})`);
+      skyGrad.addColorStop(1, `rgb(${Math.round(lerp(26, 255, dawnFactor))},${Math.round(lerp(17, 196, dawnFactor))},${Math.round(lerp(36, 118, dawnFactor))})`);
+    }
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(-400, -400, W + 800, H + 800);
+
+    if (stormFlash > 0.01) {
+      ctx.fillStyle = `rgba(140, 210, 255, ${stormFlash * 0.35})`;
+      ctx.fillRect(-400, -400, W + 800, H + 800);
+    }
+
+    const starVis = (1 - dawnFactor * 0.9) * (t > 2.6 && t < 5.6 ? 0.25 : 0.85);
+    if (starVis > 0.02) {
+      ctx.fillStyle = '#e8f4ff';
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        ctx.globalAlpha = starVis * (0.4 + 0.6 * Math.sin(t * s.speed + s.phase));
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Dawn Sunrise & God Rays
+    if (dawnFactor > 0.05) {
+      const sunX = W * 0.5;
+      const sunY = lerp(H * 0.82, H * 0.64, easeOutCubic(norm(t, 10.0, 14.8)));
+      drawGodRays(sunX, sunY, smoothstep(10.0, 13.0, t), t);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const sunGlow = ctx.createRadialGradient(sunX, sunY, 15, sunX, sunY, 520 * dawnFactor);
+      sunGlow.addColorStop(0, `rgba(255, 252, 230, ${0.95 * dawnFactor})`);
+      sunGlow.addColorStop(0.22, `rgba(255, 215, 130, ${0.65 * dawnFactor})`);
+      sunGlow.addColorStop(0.55, `rgba(255, 130, 75, ${0.25 * dawnFactor})`);
+      sunGlow.addColorStop(1, 'rgba(255, 90, 40, 0)');
+      ctx.fillStyle = sunGlow;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 520 * dawnFactor, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // MOON & CLOUDS
+    // =========================================================================
+    const cloudPart = smoothstep(9.06, 12.2, t);
+    if (t < 2.6) {
+      drawMoon(W * 0.72, H * 0.30, 145, 0, 0, 0.75);
+      drawClouds(t, 0, 0, stormFlash);
+      if (stormFlash > 0.15) {
+        drawLightning(W * 0.78, -20, W * 0.68, H * 0.68, 120, Math.floor(t * 20) * 19, '#fff', '#5ceeff', 3, 2);
+      }
+    } else if (t < 5.8) {
+      const leapLift = smoothstep(5.4, 5.8, t);
+      drawMoon(W * 0.54, lerp(H * 0.24, H * 0.38, leapLift), lerp(155, 260, leapLift), 0, 0, 0.85);
+      drawClouds(t, 0, 0, stormFlash);
+    } else {
+      const moonGrow = easeOutCubic(norm(t, 5.5, 6.6));
+      const moonY = t < 11.4 ? lerp(H * 0.38, H * 0.47, moonGrow) : lerp(H * 0.47, H * 0.24, easeInOutCubic(norm(t, 11.4, 14.5)));
+      const moonR = t < 11.4 ? lerp(250, 340, moonGrow) : lerp(340, 175, easeInOutCubic(norm(t, 11.4, 14.5)));
+      const splitAmt = easeOutExpo(norm(t, 9.06, 10.6));
+      const crimson = 1 - smoothstep(9.2, 11.5, t);
+      drawMoon(W * 0.5, moonY, moonR, splitAmt, dawnFactor, crimson);
+      drawClouds(t, cloudPart, dawnFactor, 0);
+    }
+
+    // =========================================================================
+    // SCENE ACTION
+    // =========================================================================
+    if (t < 2.6) {
+      // SCENE 1: STILLNESS BEFORE THE STORM
+      ctx.fillStyle = '#070913';
+      ctx.beginPath();
+      ctx.moveTo(-300, H * 0.78);
+      ctx.lineTo(180, H * 0.65);
+      ctx.lineTo(540, H * 0.72);
+      ctx.lineTo(960, H * 0.60);
+      ctx.lineTo(1380, H * 0.70);
+      ctx.lineTo(1750, H * 0.62);
+      ctx.lineTo(W + 300, H * 0.76);
+      ctx.lineTo(W + 300, H + 300);
+      ctx.lineTo(-300, H + 300);
+      ctx.closePath();
+      ctx.fill();
+
+      // Distant Torii silhouette
+      ctx.fillStyle = '#0c0e1b';
+      ctx.fillRect(1120, 440, 26, 360);
+      ctx.fillRect(1380, 440, 26, 360);
+      ctx.fillRect(1060, 465, 410, 28);
+      ctx.fillRect(1090, 520, 350, 18);
+
+      // Wet reflective ground
+      const waterY = H * 0.78;
+      const gnd = ctx.createLinearGradient(0, waterY, 0, H);
+      gnd.addColorStop(0, '#090d18');
+      gnd.addColorStop(1, '#12182b');
+      ctx.fillStyle = gnd;
+      ctx.fillRect(-300, waterY, W + 600, H - waterY + 300);
+
+      // Moon shimmer on puddle
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const refG = ctx.createRadialGradient(W * 0.72, H * 0.88, 10, W * 0.72, H * 0.88, 240);
+      refG.addColorStop(0, 'rgba(220, 70, 70, 0.24)');
+      refG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = refG;
+      ctx.fillRect(W * 0.4, waterY, W * 0.6, H * 0.24);
+      ctx.restore();
+
+      // Rain ripples
+      ctx.strokeStyle = 'rgba(160, 205, 255, 0.26)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < ripples.length; i++) {
+        const rp = ripples[i];
+        const phase = ((t + rp.offset) % rp.period) / rp.period;
+        ctx.globalAlpha = (1 - phase) * 0.45;
+        ctx.beginPath();
+        ctx.ellipse(rp.x, rp.y, rp.maxR * phase, rp.maxR * phase * 0.25, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      const dip = easeInQuad(norm(t, 2.25, 2.60));
+      const eyeGlow = Math.sin(norm(t, 1.82, 2.42) * Math.PI) * 1.15;
+      const sc1 = 1.35;
+      const sx = 630 + dip * 24;
+      const sy = 755 + dip * 18;
+      const footGroundY = sy + 88 * sc1; // Exact foot contact plane
+
+      // Physically aligned water reflection
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-300, footGroundY - 6, W + 600, H - footGroundY + 300);
+      ctx.clip();
+      const refSquash = 0.52;
+      ctx.translate(0, footGroundY * (1 + refSquash));
+      ctx.scale(1, -refSquash);
+      drawSwordsman({
+        x: sx, y: sy, scale: sc1, pose: 'crouch',
+        cycle: t, dip, alpha: 0.24
+      });
+      ctx.restore();
+
+      updateScarf(sx + 18, sy - 76 + dip * 24, -680 - dip * 320, -45, 20, simDt, t, 0.6);
+      drawScarf('#c91834', '#ff5c72', eyeGlow * 0.5);
+
+      drawSwordsman({
+        x: sx, y: sy, scale: sc1, pose: 'crouch',
+        cycle: t, dip, eyeGlow,
+        tsubaGlint: norm(t, 2.15, 2.55) * 0.85
+      });
+
+      if (dip > 0.1) {
+        ctx.strokeStyle = `rgba(110, 240, 255, ${dip * 0.72})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(sx, footGroundY, 60 + dip * 140, 14 + dip * 30, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+    } else if (t < 6.3) {
+      // SCENE 2: HYPER-SPEED TORII SPRINT & LAUNCH
+      const sprintT = t - 2.6;
+      const isLeaping = t >= 5.45;
+      const leapP = easeOutCubic(norm(t, 5.45, 6.3));
+      const travelDist = sprintT * 4.2 + Math.pow(sprintT, 2) * 1.45;
+
+      ctx.save();
+      ctx.translate(0, leapP * 980);
+      drawToriiCorridor(travelDist);
+      ctx.restore();
+
+      // Launch burst ring
+      if (sprintT < 0.45) {
+        const bp = easeOutExpo(sprintT / 0.45);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = '#60f0ff';
+        ctx.lineWidth = (1 - bp) * 18;
+        ctx.globalAlpha = 1 - bp;
+        ctx.beginPath();
+        ctx.ellipse(W * 0.36, H * 0.74, 80 + bp * 520, 40 + bp * 190, -0.15, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      let sx, sy, sc, rot, pose;
+      if (!isLeaping) {
+        const weave = Math.sin(sprintT * 2.8);
+        sx = W * 0.44 + weave * 190 + sprintT * 38;
+        sy = H * 0.71 - Math.abs(Math.sin(sprintT * 13)) * 22;
+        sc = 1.18 + Math.cos(sprintT * 2.8) * 0.14;
+        rot = weave * 0.12 + 0.06;
+        pose = 'run';
+      } else {
+        sx = lerp(W * 0.54, W * 0.48, leapP);
+        sy = lerp(H * 0.72, H * 0.48, easeOutBack(leapP));
+        sc = lerp(1.25, 1.48, leapP);
+        rot = lerp(0.12, -0.22, leapP);
+        pose = 'leap';
+      }
+
+      if (afterimages.length === 0 || Math.hypot(sx - afterimages[afterimages.length - 1].x, sy - afterimages[afterimages.length - 1].y) > 22) {
+        afterimages.push({ x: sx, y: sy, sc, rot, pose, cycle: sprintT * 16, life: 1.0 });
+        if (afterimages.length > 7) afterimages.shift();
+      }
+      for (let i = 0; i < afterimages.length; i++) {
+        const ai = afterimages[i];
+        ai.life -= rawDt * 4.5;
+        ai.x -= 240 * rawDt;
+        ai.y += (isLeaping ? 320 : 40) * rawDt;
+        if (ai.life > 0.05) {
+          drawSwordsman({
+            x: ai.x, y: ai.y, scale: ai.sc, rot: ai.rot,
+            pose: ai.pose, cycle: ai.cycle,
+            silhouetteColor: i % 2 === 0 ? '#00b4d8' : '#e63946',
+            alpha: ai.life * 0.32
+          });
+        }
+      }
+
+      updateScarf(sx + 25, sy - 75, isLeaping ? -420 : -1150, isLeaping ? 620 : -110, 24, rawDt, t, 0.65);
+      drawScarf('#d90429', '#ff6b81', 0.85);
+
+      if (sprintT > 0.7 && Math.sin(t * 45) > -0.3) {
+        const boltAlpha = smoothstep(0.7, 1.4, sprintT);
+        drawLightning(
+          sx - 180, sy + 60,
+          sx + 70, sy - 95,
+          65, Math.floor(t * 30) * 53,
+          '#ffffff', '#2ef2ff', 2.6 * boltAlpha, 1
+        );
+      }
+
+      drawSwordsman({
+        x: sx, y: sy, scale: sc, rot,
+        pose, cycle: sprintT * 16,
+        eyeGlow: 0.9, bladeGlow: smoothstep(1.2, 2.8, sprintT) * 0.7,
+        rimColor: '#48f0ff'
+      });
+
+      const lineAlpha = smoothstep(2.6, 3.3, t) * (1 - smoothstep(5.6, 6.2, t)) * 0.55;
+      if (lineAlpha > 0.02) {
+        ctx.save();
+        ctx.translate(W * 0.54, H * 0.52);
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < speedLines.length; i++) {
+          const sl = speedLines[i];
+          const pulse = (t * sl.speed + sl.phase) % 1;
+          const d0 = sl.dist + pulse * 260;
+          const d1 = d0 + sl.len;
+          ctx.strokeStyle = i % 5 === 0 ? '#66f2ff' : '#ffffff';
+          ctx.lineWidth = sl.width;
+          ctx.globalAlpha = lineAlpha * (1 - pulse * 0.5);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(sl.angle) * d0, Math.sin(sl.angle) * d0);
+          ctx.lineTo(Math.cos(sl.angle) * d1, Math.sin(sl.angle) * d1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+    } else if (t < 8.8) {
+      // SCENE 3: SLOW-MOTION SUSPENSION & EXTREME TENSION
+      const st = norm(t, 6.3, 8.8);
+      const coil = smoothstep(6.7, 8.5, t);
+      const charge = smoothstep(7.0, 8.75, t);
+
+      const sx = lerp(W * 0.48, W * 0.46, easeOutCubic(st));
+      const sy = lerp(H * 0.48, H * 0.51, easeInOutQuad(st)) + Math.sin(t * 2.0) * 6;
+      const sc = lerp(1.48, 1.56, st);
+      const rot = lerp(-0.22, -0.06, easeOutCubic(st));
+
+      // Suspended raindrops
+      ctx.save();
+      for (let i = 0; i < slowDrops.length; i++) {
+        const d = slowDrops[i];
+        const dx = ((d.x + d.vx * (t - 6.3) * 0.14) % W + W) % W;
+        const dy = ((d.y + d.vy * (t - 6.3) * 0.14) % H + H) % H;
+        const shimmer = 0.5 + 0.5 * Math.sin(t * 8 + d.shimmer);
+        ctx.fillStyle = `rgba(255, 230, 225, ${(0.25 + shimmer * 0.55) * d.depth * 0.8})`;
+        ctx.beginPath();
+        ctx.arc(dx, dy, d.r * d.depth, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      updateScarf(sx + 20, sy - 85, -180, -30 + Math.sin(t * 3) * 40, 22, rawDt * 0.26, t * 0.35, 0.45);
+      drawScarf('#b81430', '#ff647c', charge * 0.9);
+
+      const hiltX = sx + 52 * sc;
+      const hiltY = sy - 22 * sc;
+      drawChargeEnergy(hiltX, hiltY, charge, t);
+
+      if (t > 8.1) {
+        drawLightning(
+          hiltX, hiltY,
+          hiltX + Math.cos(t * 17) * 210, hiltY + Math.sin(t * 13) * 140,
+          45, Math.floor(t * 28) * 31,
+          '#ffffff', '#40f0ff', 2.2 * charge, 1
+        );
+      }
+
+      drawSwordsman({
+        x: sx, y: sy, scale: sc, rot,
+        pose: 'draw', cycle: t * 0.4, coil,
+        swordOut: smoothstep(7.4, 8.65, t) * 0.28,
+        eyeGlow: 0.5 + charge * 0.9,
+        bladeGlow: charge * 1.1,
+        tsubaGlint: smoothstep(7.2, 8.5, t) * 1.4,
+        rimColor: '#ffd166'
+      });
+
+      if (t > 8.42) {
+        const hush = easeInQuad(norm(t, 8.42, 8.78));
+        const vg = ctx.createRadialGradient(hiltX, hiltY, 60 * (1 - hush * 0.5), hiltX, hiltY, W * 0.85);
+        vg.addColorStop(0, 'rgba(0,0,0,0)');
+        vg.addColorStop(0.45, `rgba(2, 4, 10, ${hush * 0.72})`);
+        vg.addColorStop(1, `rgba(0, 0, 0, ${hush * 0.96})`);
+        ctx.fillStyle = vg;
+        ctx.fillRect(-400, -400, W + 800, H + 800);
+      }
+
+    } else if (t < 11.4) {
+      // SCENE 4: CLIMAX UNLEASHED! SKY-CLEAVING SLASH
+      const ct = norm(t, 9.06, 11.4);
+
+      drawClimaxSlash(t);
+
+      const moveP = easeOutExpo(norm(t, 9.06, 10.6));
+      const sx = lerp(W * 0.56, W * 0.76, moveP);
+      const sy = lerp(H * 0.48, H * 0.36, moveP) + easeInQuad(norm(t, 10.3, 11.4)) * 260;
+      const sc = lerp(1.75, 1.25, moveP);
+      const rot = lerp(-0.18, 0.08, moveP);
+
+      const st = t - 8.80;
+      for (let i = 0; i < burstParticles.length; i++) {
+        const p = burstParticles[i];
+        const pt = st - p.delay;
+        if (pt <= 0 || pt > p.life) continue;
+        const lifeRatio = pt / p.life;
+        const dispFactor = (1 - Math.exp(-p.drag * pt)) / p.drag;
+        const px = p.ox + p.vx * dispFactor;
+        const py = p.oy + p.vy * dispFactor + 110 * pt * pt * 0.3;
+        const alpha = 1 - easeInQuad(lifeRatio);
+
+        if (p.kind === 'ink') {
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(p.rot + p.rotV * pt);
+          ctx.fillStyle = '#05070e';
+          ctx.globalAlpha = alpha * 0.9;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.size * 1.4, p.size * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else if (p.kind === 'sakura') {
+          drawPetal(px, py, p.size * 0.85, p.rot + p.rotV * pt, pt * 6, false, alpha);
+        } else {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.translate(px, py);
+          ctx.rotate(Math.atan2(p.vy, p.vx));
+          ctx.fillStyle = p.kind === 'cyan' ? '#4cf2ff' : '#ffd166';
+          ctx.globalAlpha = alpha;
+          const streak = (1 - lifeRatio) * 32 + p.size;
+          ctx.fillRect(-streak * 0.5, -p.size * 0.22, streak, p.size * 0.44);
+          ctx.restore();
+        }
+      }
+
+      updateScarf(sx + 10, sy - 65, -750, 260, 24, rawDt, t, 0.65);
+      drawScarf('#d61c3a', '#ff758f', 0.95 * (1 - ct));
+
+      drawSwordsman({
+        x: sx, y: sy, scale: sc, rot,
+        pose: 'slashed', cycle: t,
+        swordOut: 1.5, slashProgress: moveP,
+        eyeGlow: (1 - ct) * 1.2,
+        bladeGlow: (1 - ct) * 1.4,
+        rimColor: '#ffe08a'
+      });
+
+    } else {
+      // SCENE 5: DAWN RESOLUTION, WATER MIRROR & SHEATHING
+      const horizonY = H * 0.72;
+
+      const mtGrad = ctx.createLinearGradient(0, H * 0.54, 0, horizonY);
+      mtGrad.addColorStop(0, '#3a2d4c');
+      mtGrad.addColorStop(1, '#1e1930');
+      ctx.fillStyle = mtGrad;
+      ctx.beginPath();
+      ctx.moveTo(-300, horizonY);
+      ctx.lineTo(140, H * 0.60);
+      ctx.lineTo(480, H * 0.67);
+      ctx.lineTo(840, H * 0.59);
+      ctx.lineTo(1180, H * 0.68);
+      ctx.lineTo(1560, H * 0.58);
+      ctx.lineTo(W + 300, H * 0.66);
+      ctx.lineTo(W + 300, horizonY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Distant Torii silhouette in dawn mist
+      ctx.fillStyle = '#241b35';
+      ctx.fillRect(W * 0.76, horizonY - 120, 12, 120);
+      ctx.fillRect(W * 0.83, horizonY - 120, 12, 120);
+      ctx.fillRect(W * 0.745, horizonY - 115, W * 0.11, 14);
+      ctx.fillRect(W * 0.753, horizonY - 90, W * 0.095, 8);
+
+      // Mirror lake
+      const waterGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+      waterGrad.addColorStop(0, '#f3a476');
+      waterGrad.addColorStop(0.28, '#8a4c6a');
+      waterGrad.addColorStop(0.7, '#292140');
+      waterGrad.addColorStop(1, '#0e1022');
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(-300, horizonY, W + 600, H - horizonY + 300);
+
+      // Golden sunrise shimmer on water
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 24; i++) {
+        const wy = horizonY + 8 + i * 13;
+        const spread = 60 + i * 16 + Math.sin(t * 2.5 + i) * 28;
+        ctx.fillStyle = `rgba(255, 225, 145, ${0.32 * (1 - i / 26)})`;
+        ctx.fillRect(W * 0.5 - spread * 0.5, wy, spread, 3.5);
+      }
+      ctx.restore();
+
+      const landP = easeOutExpo(norm(t, 11.4, 12.15));
+      const sx = W * 0.5;
+      const sc5 = 1.24;
+      const sy = lerp(H * 0.42, horizonY - 14, landP);
+      const waterContactY = (horizonY - 14) + 94 * sc5;
+
+      // Landing concentric ripples
+      if (t > 11.65) {
+        for (let r = 0; r < 3; r++) {
+          const rp = clamp((t - 11.65 - r * 0.25) / 2.2, 0, 1);
+          if (rp <= 0 || rp >= 1) continue;
+          ctx.strokeStyle = `rgba(255, 235, 190, ${(1 - rp) * 0.65})`;
+          ctx.lineWidth = (1 - rp) * 4;
+          ctx.beginPath();
+          ctx.ellipse(sx, waterContactY, 20 + easeOutCubic(rp) * 480, 6 + easeOutCubic(rp) * 90, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      const sheathProg = 1 - smoothstep(12.6, 13.42, t);
+      const clickGlint = Math.exp(-Math.pow((t - 13.45) / 0.18, 2)) * 1.45;
+
+      // Physically aligned lake reflection
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-300, horizonY, W + 600, H - horizonY + 300);
+      ctx.clip();
+      const refS = 0.78;
+      ctx.translate(0, waterContactY * (1 + refS));
+      ctx.scale(1, -refS);
+      drawSwordsman({
+        x: sx, y: sy, scale: sc5,
+        pose: 'stand', cycle: t,
+        swordOut: sheathProg * 0.6,
+        silhouetteColor: '#1b142c',
+        alpha: 0.36
+      });
+      ctx.restore();
+
+      updateScarf(sx - 6, sy - 92, -170, -18, 19, rawDt * 0.55, t * 0.55, 0.5);
+      drawScarf('#c91834', '#ff9aa2', 0.15);
+
+      drawSwordsman({
+        x: sx, y: sy, scale: sc5,
+        pose: 'stand', cycle: t,
+        swordOut: sheathProg * 0.6,
+        bladeGlow: sheathProg * 0.35,
+        tsubaGlint: clickGlint,
+        rimColor: '#ffd285'
+      });
+    }
+
+    // =========================================================================
+    // FOREGROUND ATMOSPHERE (Rain & Smoothly Integrated Petals)
+    // =========================================================================
+    const rainVis = t < 6.3 ? (1 - smoothstep(5.6, 6.3, t)) : 0;
+    if (rainVis > 0.01) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(185, 220, 255, 0.5)';
+      ctx.lineCap = 'round';
+      const slant = t < 2.6 ? -0.26 : -0.58;
+      for (let i = 0; i < rainDrops.length; i++) {
+        const r = rainDrops[i];
+        const rx = ((r.x + t * r.speed * slant) % (W + 600) + (W + 600)) % (W + 600) - 300;
+        const ry = ((r.y + t * r.speed) % (H + 200) + (H + 200)) % (H + 200) - 100;
+        ctx.globalAlpha = r.alpha * rainVis;
+        ctx.lineWidth = 1.2 * r.z;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx + slant * r.len * r.z, ry + r.len * r.z);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Continuously integrated Sakura petals & golden embers (zero speed-change teleport!)
+    const petalVis = smoothstep(2.4, 3.2, t);
+    if (petalVis > 0.01) {
+      let speedMult = 1.0;
+      let upLift = 0;
+      if (t >= 2.6 && t < 6.3) speedMult = 2.8;
+      else if (t >= 6.3 && t < 8.8) speedMult = 0.08;
+      else if (t >= 9.06 && t < 11.4) { speedMult = 2.2; upLift = -80; }
+      else if (t >= 11.4) { speedMult = 0.55; upLift = -140; }
+
+      for (let i = 0; i < petals.length; i++) {
+        const p = petals[i];
+        p.x += p.vx * speedMult * 0.65 * rawDt;
+        p.y += (p.vy + upLift + Math.sin(t * 2.2 + p.seed * 10) * 35) * speedMult * 0.65 * rawDt;
+        p.rot += p.rotSpeed * speedMult * 0.5 * rawDt;
+        p.flip += p.flipSpeed * speedMult * 0.5 * rawDt;
+
+        if (p.x < -120) p.x += W + 240;
+        else if (p.x > W + 120) p.x -= W + 240;
+        if (p.y < -120) p.y += H + 240;
+        else if (p.y > H + 120) p.y -= H + 240;
+
+        const alpha = petalVis * (p.z > 1.1 ? 0.85 : 0.65) * (t > 13.8 ? 1 - norm(t, 13.8, 15.0) : 1);
+        drawPetal(p.x, p.y, p.size * p.z, p.rot, p.flip, p.isGold && t > 8.8, alpha);
+      }
+    }
+
+    ctx.restore(); // End Camera Transform
+
+    // =========================================================================
+    // POST-PROCESSING: VIGNETTE, LETTERBOX, FADES & PROGRESS BAR
+    // =========================================================================
+    const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.32, W * 0.5, H * 0.5, W * 0.72);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, `rgba(2, 3, 8, ${lerp(0.62, 0.34, dawnFactor)})`);
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    let barH = 74;
+    if (t >= 6.2 && t < 8.8) {
+      barH = lerp(74, 138, easeInOutCubic(norm(t, 6.2, 8.5)));
+    } else if (t >= 9.06 && t < 11.8) {
+      barH = lerp(0, 68, easeOutCubic(norm(t, 10.2, 11.8)));
+    } else if (t >= 11.8) {
+      barH = 68;
+    }
+    if (barH > 0.5) {
+      ctx.fillStyle = '#020306';
+      ctx.fillRect(0, 0, W, barH);
+      ctx.fillRect(0, H - barH, W, barH);
+    }
+
+    if (t < 0.65) {
+      ctx.fillStyle = `rgba(2, 3, 7, ${1 - easeOutQuad(t / 0.65)})`;
+      ctx.fillRect(0, 0, W, H);
+    } else if (t > 14.15) {
+      ctx.fillStyle = `rgba(2, 3, 7, ${easeInOutQuad(norm(t, 14.15, 15.0))})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fillRect(0, H - 3, W * (t / DURATION), 3);
+
+    ctx.restore();
+  }
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

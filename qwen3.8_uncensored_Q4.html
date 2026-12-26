@@ -1,0 +1,509 @@
+```html
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鯉龍 — 15秒アニメーション</title>
+<style>
+  :root{ --verm:#ff6a3d; --paper:#edf3f8; --ink:#0a1322; }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ height:100%; }
+  body{ background:#050b13; overflow:hidden;
+        font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",system-ui,sans-serif; }
+  #cv{ position:fixed; inset:0; display:block; }
+  #cv.done{ cursor:pointer; }
+  #grain{ position:fixed; inset:0; z-index:1; pointer-events:none; opacity:.06;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' 
+height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' 
+stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' 
+opacity='0.5'/%3E%3C/svg%3E"); }
+  /* ── HUD ─────────────────────────────── */
+  #hud{ position:fixed; top:0; left:0; right:0; z-index:5; display:flex;
+        justify-content:space-between; align-items:baseline; padding:16px 22px 10px; pointer-events:none; }
+  #hud-l .kanji{ font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;
+        font-size:15px; font-weight:700; color:var(--paper); letter-spacing:.28em; }
+  #hud-l .kanji::after{ content:'●'; color:var(--verm); font-size:8px; margin-left:8px; vertical-align:2px; }
+  #hud-l .en{ margin-left:14px; font-size:10px; letter-spacing:.3em; color:rgba(210,228,242,.45); }
+  #hud-r{ font-size:11px; letter-spacing:.2em; color:rgba(210,228,242,.7); font-variant-numeric:tabular-nums; }
+  #hud-r .dim{ color:rgba(210,228,242,.32); }
+  #bar{ position:fixed; top:0; left:0; right:0; height:3px; z-index:5; background:rgba(255,255,255,.08); }
+  #bar-fill{ height:100%; width:0; background:linear-gradient(90deg,#ff6a3d,#ffb257); }
+  .mk{ position:absolute; top:50%; width:7px; height:7px; background:rgba(230,242,250,.55);
+       transform:translate(-50%,-50%) rotate(45deg); }
+  .mk-l{ background:var(--verm); box-shadow:0 0 8px rgba(255,106,61,.8); }
+  /* ── 幕キャプション ───────────────────── */
+  #act{ position:fixed; left:22px; bottom:20px; z-index:5; pointer-events:none;
+        font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;
+        font-size:clamp(15px,2.2vw,21px); letter-spacing:.34em; color:var(--paper);
+        opacity:0; transform:translateY(8px); transition:opacity .55s,transform .55s; }
+  #act.on{ opacity:.95; transform:none; }
+  #act::before{ content:''; display:inline-block; width:24px; height:2px; background:var(--verm); 
+margin-right:14px; vertical-align:middle; }
+  /* ── 音スイッチ ───────────────────────── */
+  #snd{ position:fixed; right:22px; bottom:18px; z-index:6; cursor:pointer;
+        background:transparent; border:1px solid rgba(225,238,248,.28); color:rgba(225,238,248,.8);
+        font-size:11px; letter-spacing:.26em; padding:9px 16px 9px 18px;
+        font-family:inherit; transition:border-color .25s,color .25s,background .25s,transform .2s; }
+  #snd:hover{ border-color:var(--verm); color:#fff; background:rgba(255,106,61,.14); transform:translateY(-1px); }
+  #snd.on{ border-color:var(--verm); color:#ffd9c2; background:rgba(255,106,61,.12); }
+  /* ── 終幕カード ───────────────────────── */
+  #end{ position:fixed; inset:0; z-index:4; display:flex; align-items:center; justify-content:flex-end;
+        gap:5vw; padding:0 7vw 0 10vw; opacity:0; pointer-events:none;
+        background:linear-gradient(90deg,rgba(4,9,16,0) 40%,rgba(4,9,16,.62) 100%);
+        transition:opacity 1.1s ease; }
+  #end.show{ opacity:1; pointer-events:auto; }
+  #end .meta{ text-align:right; opacity:0; transform:translateY(16px); transition:.9s cubic-bezier(.2,.8,.2,1) 
+.45s; }
+  #end .meta b{ display:block; font-size:12px; font-weight:600; letter-spacing:.55em; color:#ff8a5c; 
+margin-bottom:14px; }
+  #end .meta span{ display:block; font-size:11px; letter-spacing:.3em; line-height:2.3; 
+color:rgba(220,235,246,.55); }
+  #end .vert{ writing-mode:vertical-rl; font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;
+        font-size:clamp(64px,15vh,148px); font-weight:700; letter-spacing:.14em; color:var(--paper);
+        text-shadow:0 0 46px rgba(130,185,235,.4),0 0 12px rgba(255,180,120,.25);
+        opacity:0; transform:translateY(22px); transition:.9s cubic-bezier(.2,.8,.2,1) .15s; }
+  #end .seal{ width:46px; height:46px; background:#d43a2a; color:#fff6ec; flex:none;
+        font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif; font-size:27px;
+        display:grid; place-items:center; transform:rotate(5deg);
+        box-shadow:0 8px 26px rgba(212,58,42,.5); opacity:0; transition:.7s cubic-bezier(.2,.8,.2,1) .6s; }
+  #replay{ margin-top:26px; cursor:pointer; background:transparent; border:1px solid rgba(225,238,248,.35);
+        color:rgba(230,242,250,.85); font-family:inherit; font-size:12px; letter-spacing:.24em;
+        padding:11px 20px 11px 22px; transition:.25s; }
+  #replay:hover{ background:var(--verm); border-color:transparent; color:#160a06; transform:translateX(5px); }
+  #end.show .meta,#end.show .vert,#end.show .seal{ opacity:1; transform:none; }
+  #end.show .seal{ transform:rotate(5deg); }
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="鯉龍 — 15秒のアニメーション"></canvas>
+<div id="grain"></div>
+
+<div id="hud">
+  <div id="hud-l"><span class="kanji">鯉龍</span><span class="en">A STUDY OF MOTION · 15S</span></div>
+  <div id="hud-r"><span id="timer">T+ 00.00</span><span class="dim"> / 15.00s</span></div>
+</div>
+<div id="bar"><div id="bar-fill"></div>
+  <i class="mk" style="left:32%"></i><i class="mk mk-l" style="left:74.3%"></i><i class="mk" 
+style="left:78.7%"></i>
+</div>
+
+<div id="act"></div>
+<button id="snd" aria-label="sound toggle">音・OFF</button>
+
+<div id="end">
+  <div class="meta"><b>KOIRYŪ</b>
+    <span>ink · indigo · vermillion</span><span>a study of motion in fifteen seconds</span>
+    <button id="replay">↺ もう一度</button>
+  </div>
+  <div class="vert">鯉龍</div>
+  <div class="seal">鯉</div>
+</div>
+
+<script>
+(()=>{'use strict';
+/* ═══════════ 基本設定 ═══════════ */
+const cv=document.getElementById('cv'), c=cv.getContext('2d');
+const DUR=15, T_LEAP=11.15, TAU=Math.PI*2;
+const REDUCED=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let W=0,H=0,M=0;
+function resize(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;M=Math.min(W,H);
+  cv.width=W*d;cv.height=H*d;cv.style.width=W+'px';cv.style.height=H+'px';c.setTransform(d,0,0,d,0,0);}
+addEventListener('resize',resize);resize();
+
+/* ═══════════ ユーティリティ ═══════════ */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v, lerp=(a,b,t)=>a+(b-a)*t;
+const rnd=(a=1,b)=>b===undefined?Math.random()*a:a+Math.random()*(b-a);
+const eoC=t=>1-Math.pow(1-t,3), eoQ=t=>1-Math.pow(1-t,4),
+      eioC=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+const gauss=(t,cc,w)=>Math.exp(-((t-cc)*(t-cc))/w);
+const mixA=(a,b,t)=>{let d=(b-a)%TAU;if(d>Math.PI)d-=TAU;if(d<-Math.PI)d+=TAU;return a+d*t;};
+const bezPt=(A,B,C,u)=>{const v=1-u;return{x:v*v*A.x+2*v*u*B.x+u*u*C.x,y:v*v*A.y+2*v*u*B.y+u*u*C.y};};
+
+/* ═══════════ 鯉の経路（振付） ═══════════ */
+const TH0=Math.atan2(0.13,-0.25);
+function headPath(t){
+  if(t<4.8){ // 幕二：入り・回遊の開始
+    const u=eioC(clamp((t-1.9)/2.9,0,1));
+    return bezPt({x:-.30*W,y:.68*H},{x:.08*W,y:.50*H},{x:.29*W,y:.65*H},u);
+  }
+  if(t<8.6){ // 螺旋：速度と半径が変化する回遊
+    const u=eioC((t-4.8)/3.8), th=TH0-TAU*2.2*u, r=lerp(.315,.115,u)*M;
+    return {x:.54*W+Math.cos(th)*r, y:.52*H+Math.sin(th)*r};
+  }
+  if(t<10.15){ // 幕三：沈み込み
+    const thE=TH0-TAU*2.2, A={x:.54*W+Math.cos(thE)*.115*M,y:.52*H+Math.sin(thE)*.115*M},
+          C={x:.40*W,y:.775*H}, B={x:lerp(A.x,C.x,.25),y:C.y+.05*H};
+    return bezPt(A,B,C,eioC((t-8.6)/1.55));
+  }
+  if(t<T_LEAP){ // 幕四：力を溜める（コイル）
+    const u=(t-10.15), ang=-2.1+u*TAU*1.7, r=M*(.016+.008*Math.sin(u*9));
+    return {x:.40*W+Math.cos(ang)*r, y:.76*H+Math.sin(ang)*r};
+  }
+  if(t<11.8){ // 幕五：跳躍！
+    const v=clamp((t-T_LEAP)/.65,0,1), uy=eoC(v), ux=eoQ(v);
+    return {x:lerp(.40*W,.585*W,ux), y:H*(.775-.66*uy)};
+  }
+  const u=eoC(clamp((t-11.8)/1.6,0,1)); // 幕六：飛翔・化
+  return {x:lerp(.585*W,.80*W,u), y:H*(.115+.030*u)+Math.sin((t-11.8)*1.7)*M*.006};
+}
+function pose(t){const a=headPath(t),b=headPath(Math.min(DUR,t+.03));
+  return{x:a.x,y:a.y,h:Math.atan2(b.y-a.y,b.x-a.x)};}
+const KOI_L=()=>M*.17, KOI_HW=()=>M*.026;
+
+/* ═══════════ 状態 ═══════════ */
+let t=0, ended=false, last=performance.now();
+let simT=0, wobT=0, speedF=0, ampNow=8, hwNow=20;
+let shakeAmp=0, shakeX=0, shakeY=0;
+let trail=[], lastD=0, seeded=false, S=null;
+let parts=[], evts=[];
+const clouds=[], bubs=[];
+for(let i=0;i<58;i++){const a=rnd(TAU),rr=Math.pow(Math.random(),.55);
+  clouds.push({x:Math.cos(a)*rr*.62,y:Math.sin(a)*rr*.5,r:M*(.05+Math.random()*.11),
+    ph:rnd(TAU),sp:rnd(.15,.5),al:rnd(.10,.28),rev:.7+rr*1.7+rnd(.35),br:Math.random()<.18});}
+for(let 
+i=0;i<34;i++)bubs.push({x:Math.random(),y:Math.random(),r:rnd(.8,3),v:rnd(6,26),ph:rnd(TAU),a:rnd(.04,.16)});
+const 
+speedLines=Array.from({length:26},()=>({a:rnd(TAU),d:rnd(.15,.75),len:rnd(.10,.30),sp:rnd(1.0,1.9),dl:rnd(0,.12)}))speedLines=Array.from({length:26},()=>({a:rnd(TAU),d:rnd(.15,.75),len:rnd(.10,.30),sp:rnd(1.0,1.9),dl:rnd(0,.2)}));
+const stars=Array.from({length:34},()=>({a:rnd(TAU),r:rnd(.02,.16),ph:rnd(TAU),sz:rnd(1,2.6)}));
+
+function armEvts(){evts=[{t:T_LEAP,done:false,f(){shakeAmp=M*.034*(REDUCED?.35:1);spawnSplash();}}];}
+function spawnSplash(){const sx=.40*W,sy=.775*H;
+  for(let i=0;i<95;i++){const a=-Math.PI/2+rnd(-1.15,1.15),sp=M*rnd(1.1,3.4);
+    parts.push({layer:1,type:'drop',x:sx+rnd(-24,24),y:sy+rnd(-6,10),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,gr:M*2.6,aparts.push({layer:1,type:'drop',x:sx+rnd(-24,24),y:sy+rnd(-6,10),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,gr:M*2.6,age:0,life:rnd(.7,1.5),r:rnd(1.2,3.4),gold:Math.random()<.14});}
+  for(let i=0;i<26;i++){const a=rnd(TAU),sp=M*rnd(.6,2.0);
+    parts.push({layer:0,type:'gold',x:sx,y:sy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-M*.3,gr:M*.8,age:0,life:rnd(.5,1.parts.push({layer:0,type:'gold',x:sx,y:sy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-M*.3,gr:M*.8,age:0,life:rnd(.5,1.1),r:rnd(1,2.4)});}
+  for(let i=0;i<12;i++)
+    parts.push({layer:1,type:'foam',x:sx+rnd(-42,42),y:sy+rnd(-10,8),vx:rnd(-90,90),vy:rnd(-160,-30),gr:M*.5,age:0,parts.push({layer:1,type:'foam',x:sx+rnd(-42,42),y:sy+rnd(-10,8),vx:rnd(-90,90),vy:rnd(-160,-30),gr:M*.5,age:0,life:rnd(.4,.8),r:rnd(6,16)});}
+function timeScale(tt){return (1-.55*gauss(tt,10.62,.012))*(1+.14*gauss(tt,11.3,.02));}
+
+/* ═══════════ 尾の追従（スパイン） ═══════════ */
+function sampleAt(target){const tr=trail;if(target<=tr[0].d)return tr[0];
+  let i=tr.length-1;while(tr[i-1].d>target)i--;
+  const a=tr[i-1],b=tr[i],f=(target-a.d)/((b.d-a.d)||1e-6);
+  return{x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f};}
+function buildSpine(){const L=KOI_L(),hw=KOI_HW(),N=22,seg=L/N;
+  const hd=trail[trail.length-1],pts=[];
+  for(let i=0;i<=N;i++){
+    const p=sampleAt(hd.d-i*seg), p2=sampleAt(hd.d-i*seg+seg*.7);
+    const ang=i===0?pose(t).h:Math.atan2(p2.y-p.y,p2.x-p.x);
+    const px=-Math.sin(ang),py=Math.cos(ang),env=.35+.65*(i/N);
+    const wob=Math.sin(wobT-i*.55)*ampNow*env;
+    pts.push({x:p.x+px*wob,y:p.y+py*wob,ang,px,py});}
+  return pts;}
+
+/* ═══════════ 更新 ═══════════ */
+function update(dtR){
+  const dt=dtR*timeScale(t); simT+=dt;
+  for(const e of evts)if(!e.done&&t>=e.t){e.done=true;e.f();}
+  shakeAmp=Math.max(0,shakeAmp-dtR*34);
+  shakeX=rnd(-1,1)*shakeAmp; shakeY=rnd(-1,1)*shakeAmp;
+  if(!AU.on&&t>13.9&&Math.random()<.02){}
+  /* 鯉の trail */
+  if(t>=1.9){
+    const p=pose(t);
+    if(!seeded){const L=KOI_L(),seg=L/22;
+      for(let i=44;i>=0;i--)trail.push({x:p.x-Math.cos(p.h)*i*seg,y:p.y-Math.sin(p.h)*i*seg,d:-i*seg});
+      seeded=true;}
+    const prev=trail[trail.length-1];
+    lastD+=Math.hypot(p.x-prev.x,p.y-prev.y);
+    trail.push({x:p.x,y:p.y,d:lastD});
+    while(trail.length>3&&trail[trail.length-1].d-trail[0].d>KOI_L()*1.2)trail.shift();
+    if(trail.length>3){
+      const a=trail[trail.length-1],b=trail[trail.length-3];
+      speedF=clamp(Math.hypot(a.x-b.x,a.y-b.y)/(dtR*2)/(M*2.2),0,1.4);
+      wobT+=dt*(7+9*speedF);
+      hwNow=KOI_HW();
+      const coil=1+1.9*gauss(t,10.62,.03), diss=1-eoC(clamp((t-13.35)/.75,0,1));
+      ampNow=(M*.010+M*.022*speedF)*coil*diss;
+      S=buildSpine();}
+    else S=null;
+  } else S=null;
+  /* 粒子放出 */
+  if(S&&speedF>.4&&t>2&&t<13.3)for(const s of[-1,1])
+    parts.push({layer:0,type:'rib',x:S[0].x+S[0].px*s*hwNow*.7,y:S[0].y+S[0].py*s*hwNow*.7,
+      vx:rnd(-14,14),vy:rnd(-14,14),age:0,life:rnd(.22,.4),r:hwNow*rnd(.5,.95)});
+  if(t>10.15&&t<T_LEAP)for(let i=0;i<3;i++){
+    const a=rnd(TAU),r0=M*rnd(.10,.24),kx=.40*W,ky=.76*H,k=rnd(1.5,3);
+    parts.push({layer:0,type:'gold',x:kx+Math.cos(a)*r0,y:ky+Math.sin(a)*r0,
+      vx:(kx-Math.cos(a)*r0)*k,vy:(ky-Math.sin(a)*r0)*k,age:0,life:rnd(.35,.7),r:rnd(.8,2.2)});}
+  if(t>11.65&&t<12.9){const kp=pose(t);for(let i=0;i<2;i++)
+    parts.push({layer:0,type:'gold',x:kp.x+rnd(-1,1)*KOI_L()*.5,y:kp.y+rnd(-1,1)*hwNow*1.6,
+      vx:rnd(-30,30),vy:rnd(-60,10),age:0,life:rnd(.4,.9),r:rnd(.7,1.8)});}
+  if(S&&t>13.35&&t<14.2)for(let i=0;i<6;i++){const p=S[(Math.random()*S.length)|0];
+    parts.push({layer:1,type:'gold',x:p.x,y:p.y,vx:rnd(-40,40),vy:rnd(-110,-20),age:0,life:rnd(.6,1.2),r:rnd(.8,2)}parts.push({layer:1,type:'gold',x:p.x,y:p.y,vx:rnd(-40,40),vy:rnd(-110,-20),age:0,life:rnd(.6,1.2),r:rnd(.8,2)});}
+  /* 粒子更新 */
+  for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.age+=dt;
+    if(p.age>=p.life){parts.splice(i,1);continue;}
+    if(p.gr)p.vy+=p.gr*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;}
+  if(parts.length>650)parts.splice(0,parts.length-650);
+  if(AU.on&&AU.ctx)for(const e of AU.evts)if(!e.done&&t>=e.t){e.done=true;e.f();}
+}
+
+/* ═══════════ 描画 ═══════════ */
+function hullPath(a){c.beginPath();c.moveTo(a[0].x,a[0].y);
+  for(let i=1;i<a.length-1;i++){const mx=(a[i].x+a[i+1].x)/2,my=(a[i].y+a[i+1].y)/2;
+    c.quadraticCurveTo(a[i].x,a[i].y,mx,my);}
+  c.lineTo(a[a.length-1].x,a[a.length-1].y);c.closePath();}
+function lobe(base,ang,len,fill){c.beginPath();c.moveTo(base.x,base.y);
+  c.quadraticCurveTo(base.x+Math.cos(ang+.5)*len*.55,base.y+Math.sin(ang+.5)*len*.55,
+                     base.x+Math.cos(ang)*len,base.y+Math.sin(ang)*len);
+  c.quadraticCurveTo(base.x+Math.cos(ang+.22)*len*.4,base.y+Math.sin(ang+.22)*len*.4,base.x,base.y);
+  c.closePath();c.fillStyle=fill;c.fill();}
+
+function drawKoi(alpha){
+  c.save();c.globalAlpha=alpha;
+  const L=KOI_L(),hw=hwNow,N=S.length-1,p0=S[0],pN=S[N];
+  const fx=Math.cos(p0.ang),fy=Math.sin(p0.ang);
+  const left=[{x:p0.x+fx*hw*.85-p0.px*hw*.52,y:p0.y+fy*hw*.85-p0.py*hw*.52}];
+  const right=[{x:p0.x+fx*hw*.85+p0.px*hw*.52,y:p0.y+fy*hw*.85+p0.py*hw*.52}];
+  for(let i=0;i<=N;i++){const w=hw*(1-.9*Math.pow(i/N,1.5));
+    left.push({x:S[i].x+S[i].px*w,y:S[i].y+S[i].py*w});
+    right.push({x:S[i].x-S[i].px*w,y:S[i].y-S[i].py*w});}
+  const hull=[...left,...right.slice().reverse()];
+  /* 鰭（胴の下に） */
+  const flap=Math.sin(wobT*.85)*(.5+.5*speedF);
+  for(const s of[1,-1])lobe(S[5],S[5].ang+s*Math.PI/2+s*flap*.4,hw*2.4,'rgba(255,240,225,0.30)');
+  const spread=.5+.32*Math.sin(wobT*.9+1.1),tl=L*.30;
+  for(const s of[1,-1])lobe(pN,pN.ang+Math.PI+s*spread,tl,'rgba(255,132,96,0.42)');
+  lobe(pN,pN.ang+Math.PI,tl*.6,'rgba(255,150,110,0.35)');
+  /* 胴 */
+  hullPath(hull);
+  const g=c.createLinearGradient(p0.x,p0.y,pN.x,pN.y);
+  g.addColorStop(0,'#ffb27a');g.addColorStop(.35,'#f4552c');g.addColorStop(.75,'#c52c2c');g.addColorStop(1,'#7e1c26g.addColorStop(0,'#ffb27a');g.addColorStop(.35,'#f4552c');g.addColorStop(.75,'#c52c2c');g.addColorStop(1,'#7e1c26');
+  c.fillStyle=g;c.fill();
+  /* 斑点（クリップ） */
+  c.save();hullPath(hull);c.clip();
+  const spots=[{u:.10,s:1,r:1.05},{u:.30,s:-1,r:.85},{u:.52,s:1,r:.72},{u:.72,s:-1,r:.55}];
+  c.fillStyle='rgba(25,13,16,0.92)';
+  for(const sp of spots){const i=Math.round(sp.u*N),p=S[i],w=hw*(1-.9*Math.pow(sp.u,1.5));
+    const x=p.x+p.px*sp.s*w*.4,y=p.y+p.py*sp.s*w*.4,r0=hw*1.05*sp.r;
+    c.beginPath();c.arc(x,y,r0,0,TAU);c.fill();
+    c.beginPath();c.arc(x+Math.cos(p.ang)*r0*.5,y+Math.sin(p.ang)*r0*.5,r0*.65,0,TAU);c.fill();}
+  c.restore();
+  /* ツヤ・縁 */
+  c.strokeStyle='rgba(255,232,208,0.30)';c.lineWidth=Math.max(1.2,hw*.09);
+  c.beginPath();c.moveTo(left[0].x,left[0].y);
+  for(let i=1;i<left.length-1;i++){const mx=(left[i].x+left[i+1].x)/2,my=(left[i].y+left[i+1].y)/2;
+    c.quadraticCurveTo(left[i].x,left[i].y,mx,my);}
+  c.stroke();
+  /* 目 */
+  const e=S[2];
+  c.fillStyle='#f6efe8';c.beginPath();c.arc(e.x,e.y,hw*.20,0,TAU);c.fill();
+  c.fillStyle='#171014';c.beginPath();
+  c.arc(e.x+Math.cos(e.ang)*hw*.05,e.y+Math.sin(e.ang)*hw*.05,hw*.11,0,TAU);c.fill();
+  c.fillStyle='rgba(255,255,255,.9)';c.beginPath();
+  c.arc(e.x+Math.cos(e.ang)*hw*.02-hw*.03,e.y+Math.sin(e.ang)*hw*.02-hw*.03,hw*.035,0,TAU);c.fill();
+  c.restore();
+}
+
+function drawParts(layer){
+  const light=(layer===0);
+  if(light){c.save();c.globalCompositeOperation='lighter';}
+  for(const p of parts){if(p.layer!==layer)continue;
+    const k=1-p.age/p.life;
+    if(p.type==='gold'){
+      c.fillStyle=`rgba(255,214,140,${(0.25*k).toFixed(3)})`;
+      c.beginPath();c.arc(p.x,p.y,p.r*2.6,0,TAU);c.fill();
+      c.fillStyle=`rgba(255,238,190,${(0.85*k).toFixed(3)})`;
+      c.beginPath();c.arc(p.x,p.y,p.r,0,TAU);c.fill();
+    }else if(p.type==='rib'){
+      c.fillStyle=`rgba(255,110,70,${(0.30*k).toFixed(3)})`;
+      c.beginPath();c.arc(p.x,p.y,p.r*(1+k*.8),0,TAU);c.fill();
+    }else if(p.type==='foam'){
+      c.fillStyle=`rgba(236,246,253,${(0.45*k).toFixed(3)})`;
+      c.beginPath();c.arc(p.x,p.y,p.r*(1+1.4*k),0,TAU);c.fill();
+    }else if(p.type==='drop'){
+      c.strokeStyle=p.gold?`rgba(255,222,170,${(0.85*k).toFixed(3)})`:`rgba(235,245,252,${(0.85*k).toFixed(3)})`;
+      c.lineWidth=p.r;c.beginPath();c.moveTo(p.x,p.y);
+      c.lineTo(p.x-p.vx*.02,p.y-p.vy*.02);c.stroke();}
+  }
+  if(light)c.restore();
+}
+
+function render(){
+  c.clearRect(0,0,W,H);
+  const z=1+.10*gauss(t,11.85,.045)+.03*gauss(t,11.3,.02);
+  c.save();
+  c.translate(W/2,H/2);c.scale(z,z);c.translate(-W/2+shakeX,-H/2+shakeY);
+  /* 背景（水・墨の闇） */
+  const bg=c.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#0a1322');bg.addColorStop(.55,'#0c1c30');bg.addColorStop(1,'#123247');
+  c.fillStyle=bg;c.fillRect(-80,-80,W+160,H+160);
+  /* 月 */
+  const mx=.63*W,my=.16*H,mr=M*.052;
+  let haloA=clamp(.10+.05*Math.sin(t*.7)+.55*gauss(t,11.85,.02),0,.6);
+  let hg=c.createRadialGradient(mx,my,mr,mx,my,mr*7);
+  hg.addColorStop(0,`rgba(205,228,252,${haloA})`);hg.addColorStop(1,'rgba(205,228,252,0)');
+  c.fillStyle=hg;c.beginPath();c.arc(mx,my,mr*7,0,TAU);c.fill();
+  const md=c.createRadialGradient(mx-mr*.3,my-mr*.3,mr*.1,mx,my,mr);
+  md.addColorStop(0,'#f5fafc');md.addColorStop(1,'#c7d7e4');
+  c.fillStyle=md;c.beginPath();c.arc(mx,my,mr,0,TAU);c.fill();
+  /* 揺らめく光 */
+  c.save();c.globalCompositeOperation='lighter';
+  for(const [bx,by,ph]of[[.30,.30,0],[.72,.62,2.1]]){
+    const x=(bx+Math.sin(simT*.11+ph)*.07)*W,y=(by+Math.cos(simT*.09+ph)*.06)*H;
+    const gg=c.createRadialGradient(x,y,0,x,y,M*.45);
+    gg.addColorStop(0,'rgba(70,140,190,0.055)');gg.addColorStop(1,'rgba(70,140,190,0)');
+    c.fillStyle=gg;c.fillRect(0,0,W,H);}
+  c.restore();
+  /* 泡（生活感） */
+  for(const b of bubs){
+    const y=(((b.y-simT*b.v/M)%1)+1)%1*H, x=b.x*W+Math.sin(simT*.6+b.ph)*10;
+    c.fillStyle=`rgba(190,220,245,${b.a})`;c.beginPath();c.arc(x,y,b.r,0,TAU);c.fill();}
+  /* 墨の雲（開演のブloom含む） */
+  for(const cl of clouds){
+    const s=eoC(clamp((t-cl.rev)/1.5,0,1));if(s<=0)continue;
+    const x=cl.x*W+Math.sin(simT*cl.sp+cl.ph)*M*.03, y=cl.y*H+Math.cos(simT*cl.sp*.8+cl.ph)*M*.03,
+          r=cl.r*(.2+.8*s);
+    const g=c.createRadialGradient(x,y,0,x,y,r);
+    const col=cl.br?'140,190,230':'7,15,28', al=(cl.br?cl.al*.5:cl.al)*s;
+    g.addColorStop(0,`rgba(${col},${al})`);g.addColorStop(1,`rgba(${col},0)`);
+    c.fillStyle=g;c.beginPath();c.arc(x,y,r,0,TAU);c.fill();}
+  /* 序：一滴 → 波紋 */
+  if(t>.55&&t<1.05){const u=(t-.55)/.5,x=.5*W,y=lerp(-.06*H,.45*H,u*u);
+    c.strokeStyle='rgba(230,242,252,.8)';c.lineWidth=4;c.beginPath();c.moveTo(x,y-34);c.lineTo(x,y);c.stroke();
+    c.fillStyle='rgba(240,248,255,.95)';c.beginPath();c.arc(x,y,5.5,0,TAU);c.fill();}
+  if(t>=1.05)for(let k=0;k<3;k++){const u=(t-1.05-k*.12)/.8;
+    if(u>0&&u<1){c.strokeStyle=`rgba(220,238,252,${(1-u)*.4})`;c.lineWidth=2;
+      c.beginPath();c.arc(.5*W,.45*H,u*M*.55,0,TAU);c.stroke();}}
+  /* 幕四：集まる霊環 */
+  if(t>10.15&&t<T_LEAP){const u=clamp((t-10.15),0,1),a=.35*Math.sin(u*Math.PI);
+    const rr=M*(.075+.018*Math.sin(simT*3)),rot=simT*2.2;
+    c.strokeStyle=`rgba(255,205,130,${a})`;c.lineWidth=2;
+    for(let k=0;k<3;k++){c.beginPath();c.arc(.40*W,.76*H,rr,rot+k*TAU/3,rot+k*TAU/3+1.9);c.stroke();}}
+  /* 金輝（鯉の背後） */
+  {const a=.30*gauss(t,10.7,.05)+.45*gauss(t,11.95,.045);
+   if(a>.02&&t>10.2){const kp=pose(t);
+    c.save();c.globalCompositeOperation='lighter';
+    const g=c.createRadialGradient(kp.x,kp.y,0,kp.x,kp.y,M*.3);
+    g.addColorStop(0,`rgba(255,210,130,${a})`);g.addColorStop(1,'rgba(255,210,130,0)');
+    c.fillStyle=g;c.beginPath();c.arc(kp.x,kp.y,M*.3,0,TAU);c.fill();c.restore();}}
+  drawParts(0);
+  /* 鯉本体 */
+  const ka=eoC(clamp((t-1.9)/.5,0,1))*(1-eoC(clamp((t-13.35)/.75,0,1)));
+  if(ka>.004&&S)drawKoi(ka);
+  /* 跳龍の痕跡（速度線） */
+  if(t>11.08&&t<11.95&&!REDUCED||t>11.08&&t<11.95){
+    const sx=.40*W,sy=.775*H;
+    for(const sl of speedLines){const pr=(t-11.08-sl.dl)*sl.sp;
+      if(pr<=0||pr>1.2)continue;
+      const r0=(sl.d+pr*.9)*M,dx=Math.cos(sl.a),dy=Math.sin(sl.a),a=(1-pr/1.2)*.35;
+      c.strokeStyle=`rgba(235,245,252,${a})`;c.lineWidth=1.5;
+      c.beginPath();c.moveTo(sx+dx*r0,sy+dy*r0);c.lineTo(sx+dx*(r0+sl.len*M),sy+dy*(r0+sl.len*M));c.stroke();}}
+  /* 衝撃波 */
+  if(t>T_LEAP){for(const [d1,d2]of[[-0,.95],[.08,1.25]]){
+    const u=(t-T_LEAP+d1)/d2;if(u>0&&u<1){
+      c.strokeStyle=`rgba(225,240,252,${(1-u)*.45})`;c.lineWidth=1+(1-u)*7;
+      c.beginPath();c.arc(.40*W,.775*H,uo?0:eoQ(u)*M*1.15,0,TAU);c.stroke();}}}
+  /* 天頂の煌めき */
+  if(t>11.65&&t<12.9){const kp=pose(t),base=gauss(t,12.05,.05);
+    if(base>.03){c.save();c.globalCompositeOperation='lighter';
+      for(const st of stars){const x=kp.x+Math.cos(st.a)*st.r*M,y=kp.y+Math.sin(st.a)*st.r*M,
+        tw=(.5+.5*Math.sin(t*6+st.ph))*base;
+        c.strokeStyle=`rgba(255,232,180,${tw})`;c.lineWidth=1;
+        c.beginPath();c.moveTo(x-st.sz*2,y);c.lineTo(x+st.sz*2,y);
+        c.moveTo(x,y-st.sz*2);c.lineTo(x,y+st.sz*2);c.stroke();}}c.restore();}
+  drawParts(1);
+  c.restore();
+  /* フラッシュ */
+  if(t>T_LEAP){const f=Math.exp(-(t-T_LEAP)*5.2);
+    if(f>.01){const sx=.40*W,sy=.775*H;
+      const g=c.createRadialGradient(sx,sy,0,sx,sy,M*1.3);
+      g.addColorStop(0,`rgba(255,244,224,${.85*f})`);g.addColorStop(.25,`rgba(255,196,120,${.5*f})`);
+      g.addColorStop(1,'rgba(255,170,90,0)');
+      c.fillStyle=g;c.fillRect(0,0,W,H);}}
+  /* ヴィニエッテ */
+  const vg=c.createRadialGradient(W/2,H/2,M*.5,W/2,H/2,M*1.08);
+  vg.addColorStop(0,'rgba(2,6,10,0)');vg.addColorStop(1,'rgba(2,6,10,0.55)');
+  c.fillStyle=vg;c.fillRect(0,0,W,H);
+  /* 暗転から開演へ */
+  {const a=1-eoC(clamp((t-.8)/1.8,0,1));
+   if(a>0.003){c.fillStyle=`rgba(3,6,11,${a})`;c.fillRect(0,0,W,H);}}
+}
+
+/* ═══════════ HUD・幕表示 ═══════════ */
+const timerEl=document.getElementById('timer'),barFill=document.getElementById('bar-fill'),
+      actEl=document.getElementById('act'),endEl=document.getElementById('end'),
+      sndBtn=document.getElementById('snd');
+const ACTS=[[0,'幕一 — 墨開'],[2.0,'幕二 — 回遊'],[8.6,'幕三 — 潜り'],[10.15,'幕四 — 力を溜める'],
+            [11.15,'幕五 — 跳龍'],[13.4,'幕六 — 化'],[14.6,'終']];
+let curAct='';
+function hud(){
+  timerEl.textContent='T+ '+Math.min(t,DUR).toFixed(2);
+  barFill.style.width=(Math.min(t,DUR)/DUR*100).toFixed(2)+'%';
+  let label=ACTS[0][1];for(const a of ACTS)if(t>=a[0])label=a[1];
+  if(label!==curAct){curAct=label;actEl.textContent=label;
+    actEl.classList.remove('on');void actEl.offsetWidth;actEl.classList.add('on');}
+  if(!ended&&t>=DUR){ended=true;endEl.classList.add('show');cv.classList.add('done');}
+}
+
+/* ═══════════ 音声（WebAudio 合成・デフォルト無音） ═══════════ */
+const AU={ctx:null,on:false,drone:false,evts:[]};
+const noise=(dur,type,f0,f1,g0,q=1,delay=0)=>{const C=AU.ctx,t0=C.currentTime+delay;
+  const s=C.createBufferSource();s.buffer=AU.nbuf;s.loop=true;
+  const f=C.createBiquadFilter();f.type=type;f.frequency.setValueAtTime(f0,t0);
+  if(f1)f.frequency.exponentialRampToValueAtTime(f1,t0+dur);f.Q.value=q;
+  const g=C.createGain();g.gain.setValueAtTime(.0001,t0);
+  g.gain.exponentialRampToValueAtTime(g0,t0+dur*.2);g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+  s.connect(f);f.connect(g);g.connect(AU.master);s.start(t0);s.stop(t0+dur+.05);};
+const tone=(f0,f1,dur,type='sine',g0=.2,delay=0)=>{const C=AU.ctx,t0=C.currentTime+delay;
+  const o=C.createOscillator();o.type=type;o.frequency.setValueAtTime(f0,t0);
+  if(f1)o.frequency.exponentialRampToValueAtTime(f1,t0+dur);
+  const g=C.createGain();g.gain.setValueAtTime(.0001,t0);
+  g.gain.exponentialRampToValueAtTime(g0,t0+dur*.15);g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+  o.connect(g);g.connect(AU.master);o.start(t0);o.stop(t0+dur+.05);};
+const AU_EVENTS=[
+  {t:5.0, f(){noise(1.8,'bandpass',300,900,.10,2);}},
+  {t:8.6, f(){noise(1.2,'bandpass',500,1400,.09,2);}},
+  {t:10.2,f(){tone(58,130,.95,'sine',.12);}},
+  {t:11.15,f(){tone(150,36,.6,'sine',.5);noise(.5,'lowpass',900,120,.4);noise(.12,'bandpass',1800,1800,.25,3);}},
+  {t:11.8, f(){[523.25,659.25,783.99,1046.5,1318.5].forEach((f,i)=>tone(f,f,.7,'triangle',.07,i*.09));}},
+  {t:13.4, f(){noise(1.4,'highpass',2000,4000,.05);tone(1568,1568,1.2,'sine',.03);}}];
+function armAU(){AU.evts=AU_EVENTS.map(e=>({t:e.t,f:e.f,done:false}));}
+function auInit(){if(AU.ctx)return true;
+  try{const C=new(window.AudioContext||window.webkitAudioContext)();AU.ctx=C;
+    AU.master=C.createGain();AU.master.gain.value=.6;AU.master.connect(C.destination);
+    const len=C.sampleRate*1.2,buf=C.createBuffer(1,len,C.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<len;i++)d[i]=Math.random()*2-1;AU.nbuf=buf;return true;}catch(e){return false;}}
+sndBtn.addEventListener('click',()=>{
+  AU.on=!AU.on;
+  if(AU.on){if(!auInit()){AU.on=false;}
+    else{if(AU.ctx.state==='suspended')AU.ctx.resume();
+      if(!AU.drone){const C=AU.ctx,t0=C.currentTime;
+        const g=C.createGain();g.gain.value=0;g.gain.linearRampToValueAtTime(.05,t0+2);
+        const f=C.createBiquadFilter();f.type='lowpass';f.frequency.value=220;
+        const o1=C.createOscillator(),o2=C.createOscillator();
+        o1.frequency.value=55;o2.frequency.value=82.5;o2.detune.value=6;
+        o1.connect(f);o2.connect(f);f.connect(g);g.connect(AU.master);o1.start();o2.start();
+        AU.drone=true;}
+      for(const e of AU.evts)if(!e.done&&e.t<t-.4)e.done=true;}}
+  sndBtn.classList.toggle('on',AU.on);
+  sndBtn.textContent=AU.on?'音・ON':'音・OFF';});
+
+/* ═══════════ 再生・再生成 ═══════════ */
+function replay(){
+  t=0;ended=false;simT=0;wobT=0;shakeAmp=0;shakeX=shakeY=0;
+  parts.length=0;trail.length=0;seeded=false;lastD=0;S=null;
+  curAct='';actEl.classList.remove('on');
+  endEl.classList.remove('show');cv.classList.remove('done');
+  armEvts();armAU();last=performance.now();}
+armEvts();armAU();
+document.getElementById('replay').addEventListener('click',replay);
+cv.addEventListener('pointerdown',()=>{if(!AU.on)sndBtn.click();else if(ended)replay();});
+addEventListener('keydown',e=>{
+  if(e.key==='r'||e.key==='R')replay();
+  if(e.key==='m'||e.key==='M')sndBtn.click();});
+
+/* ═══════════ ループ ═══════════ */
+function frame(now){
+  requestAnimationFrame(frame);
+  const dtR=Math.min(.05,(now-last)/1000);last=now;
+  if(t<DUR)t=Math.min(DUR,t+dtR);
+  update(dtR);render(t);hud();
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

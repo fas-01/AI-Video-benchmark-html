@@ -1,0 +1,1042 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>一閃・蒼天 (15s Animation)</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #05060a;
+        user-select: none;
+        -webkit-user-select: none;
+        font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      #progress {
+        position: fixed;
+        left: 0;
+        bottom: 0;
+        height: 2px;
+        width: 0%;
+        background: linear-gradient(90deg, #38bdf8, #f472b6, #facc15);
+        opacity: 0.75;
+        pointer-events: none;
+        z-index: 10;
+      }
+      #replay {
+        position: fixed;
+        right: 28px;
+        bottom: 24px;
+        padding: 8px 20px;
+        color: rgba(255, 255, 255, 0.85);
+        background: rgba(10, 14, 26, 0.55);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 999px;
+        font-size: 13px;
+        letter-spacing: 0.2em;
+        cursor: pointer;
+        opacity: 0;
+        transform: translateY(8px);
+        transition:
+          opacity 0.6s ease,
+          transform 0.6s ease,
+          background 0.25s ease,
+          border-color 0.25s ease;
+        pointer-events: none;
+        backdrop-filter: blur(6px);
+        z-index: 20;
+      }
+      #replay.visible {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+      }
+      #replay:hover {
+        background: rgba(255, 255, 255, 0.16);
+        border-color: rgba(255, 255, 255, 0.65);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="progress"></div>
+    <button id="replay" type="button">もう一度再生</button>
+    <script>
+      (() => {
+        const canvas = document.getElementById("stage");
+        const ctx = canvas.getContext("2d", { alpha: false });
+        const progressBar = document.getElementById("progress");
+        const replayBtn = document.getElementById("replay");
+        const DURATION = 15.0;
+        let W = 0,
+          H = 0,
+          DPR = 1,
+          CX = 0,
+          CY = 0,
+          SCALE = 1;
+        function resize() {
+          DPR = Math.min(window.devicePixelRatio || 1, 2);
+          W = window.innerWidth;
+          H = window.innerHeight;
+          canvas.width = Math.floor(W * DPR);
+          canvas.height = Math.floor(H * DPR);
+          ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+          CX = W * 0.5;
+          CY = H * 0.5;
+          SCALE = Math.min(W, H) / 900;
+        }
+        window.addEventListener("resize", resize);
+        resize();
+        const PI = Math.PI;
+        const TAU = PI * 2;
+        const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+        const lerp = (a, b, t) => a + (b - a) * t;
+        const norm = (v, a, b) => clamp((v - a) / (b - a), 0, 1);
+        const easeInQuad = (t) => t * t;
+        const easeOutQuad = (t) => 1 - (1 - t) * (1 - t);
+        const easeInOutCubic = (t) =>
+          t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const easeOutExpo = (t) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t));
+        const easeInExpo = (t) => (t === 0 ? 0 : Math.pow(2, 10 * t - 10));
+        const easeOutBack = (t) => {
+          const c1 = 1.70158,
+            c3 = c1 + 1;
+          return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+        };
+        let seed = 1337;
+        function rand() {
+          seed = (seed * 16807) % 2147483647;
+          return (seed - 1) / 2147483646;
+        }
+        function randRange(a, b) {
+          return a + (b - a) * rand();
+        }
+        let droplets = [];
+        let pillars = [];
+        let petals = [];
+        let burstSparks = [];
+        let shockShards = [];
+        let stars = [];
+        let impactRays = [];
+        let dragonTrail = [];
+        function initScene() {
+          seed = 202611;
+          droplets = [];
+          pillars = [];
+          petals = [];
+          burstSparks = [];
+          shockShards = [];
+          stars = [];
+          impactRays = [];
+          dragonTrail = [];
+          for (let i = 0; i < 160; i++) {
+            stars.push({
+              x: randRange(-1.4, 1.4),
+              y: randRange(-1.0, 0.35),
+              size: randRange(0.6, 2.3),
+              phase: randRange(0, TAU),
+              hue: rand() > 0.7 ? 200 : rand() > 0.5 ? 45 : 330,
+            });
+          }
+          for (let i = 0; i < 110; i++) {
+            const angle = randRange(0, TAU);
+            const radius = Math.pow(rand(), 0.6) * 680 + 20;
+            droplets.push({
+              angle,
+              radius,
+              baseY: randRange(120, 320),
+              liftDelay: randRange(0, 0.45),
+              liftSpeed: randRange(0.8, 1.6),
+              size: randRange(2.0, 6.5),
+              spin: randRange(2.0, 5.0) * (rand() > 0.5 ? 1 : -1),
+              hue: rand() > 0.35 ? 195 : 335,
+            });
+          }
+          const count = 26;
+          for (let i = 0; i < count; i++) {
+            const z = 450 + i * 340;
+            const curveX = Math.sin(i * 0.45) * 240;
+            const curveY = Math.cos(i * 0.35) * 90;
+            pillars.push({
+              z,
+              cx: curveX,
+              cy: curveY,
+              gap: 210 + (i % 3) * 30,
+              height: 480,
+              tilt: Math.sin(i * 0.5) * 0.18,
+              hue: i % 4 === 0 ? 345 : 198,
+            });
+          }
+          for (let i = 0; i < 56; i++) {
+            const a = (i / 56) * TAU + randRange(-0.04, 0.04);
+            impactRays.push({
+              angle: a,
+              width: randRange(0.008, 0.048),
+              len: randRange(0.65, 1.5),
+              inner: randRange(0.02, 0.18),
+            });
+          }
+          for (let i = 0; i < 280; i++) {
+            const theta = randRange(0, TAU);
+            const phi = Math.acos(randRange(-1, 1));
+            const speed = Math.pow(rand(), 0.35) * 1550 + 180;
+            const colorPick = rand();
+            let color = "#38bdf8";
+            if (colorPick > 0.72) color = "#fde047";
+            else if (colorPick > 0.45) color = "#f472b6";
+            else if (colorPick > 0.22) color = "#ffffff";
+            burstSparks.push({
+              vx: Math.sin(phi) * Math.cos(theta) * speed,
+              vy: Math.sin(phi) * Math.sin(theta) * speed,
+              vz: Math.cos(phi) * speed,
+              drag: randRange(0.92, 0.975),
+              size: randRange(1.8, 5.8),
+              color,
+              twinkle: randRange(0, TAU),
+            });
+          }
+          for (let i = 0; i < 55; i++) {
+            const a = randRange(0, TAU);
+            const dist = randRange(80, 920);
+            shockShards.push({
+              angle: a,
+              speed: dist,
+              rot: randRange(0, TAU),
+              rotSpeed: randRange(-6, 6),
+              size: randRange(12, 46),
+              aspect: randRange(0.25, 0.65),
+              hue: rand() > 0.5 ? 45 : rand() > 0.5 ? 195 : 335,
+            });
+          }
+          for (let i = 0; i < 110; i++) {
+            petals.push({
+              x: randRange(-1.2, 1.2),
+              y: randRange(-1.1, 1.1),
+              z: randRange(0.3, 1.8),
+              vx: randRange(-0.18, -0.04),
+              vy: randRange(0.06, 0.22),
+              rot: randRange(0, TAU),
+              rotSpeed: randRange(-3, 3),
+              swayPhase: randRange(0, TAU),
+              size: randRange(6, 15),
+              gold: rand() > 0.62,
+            });
+          }
+        }
+        function project3D(x, y, z, cam) {
+          const dx = x - cam.x;
+          const dy = y - cam.y;
+          const dz = z - cam.z;
+          if (dz <= 8) return null;
+          const fov = 580 * SCALE * cam.zoom;
+          const invZ = fov / dz;
+          let sx = dx * invZ;
+          let sy = dy * invZ;
+          if (cam.roll !== 0) {
+            const c = Math.cos(cam.roll),
+              s = Math.sin(cam.roll);
+            const rx = sx * c - sy * s;
+            const ry = sx * s + sy * c;
+            sx = rx;
+            sy = ry;
+          }
+          return {
+            x: CX + sx + cam.shakeX,
+            y: CY + sy + cam.shakeY,
+            scale: invZ,
+            dz,
+          };
+        }
+        function drawPetal(x, y, r, rot, flip, fillStyle, glowColor) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(rot);
+          ctx.scale(1, Math.max(0.18, Math.abs(flip)));
+          ctx.fillStyle = fillStyle;
+          if (glowColor) {
+            ctx.shadowColor = glowColor;
+            ctx.shadowBlur = 10 * SCALE;
+          }
+          ctx.beginPath();
+          ctx.moveTo(0, -r);
+          ctx.bezierCurveTo(r * 0.85, -r * 0.45, r * 0.75, r * 0.65, 0, r);
+          ctx.bezierCurveTo(-r * 0.75, r * 0.65, -r * 0.85, -r * 0.45, 0, -r);
+          ctx.fill();
+          ctx.restore();
+        }
+        function getSpiritPos(t, cam) {
+          if (t < 2.2) {
+            const pulse = Math.sin(t * 3) * 6 * SCALE;
+            return {
+              x: CX,
+              y: CY + 145 * SCALE + pulse,
+              active: norm(t, 1.2, 2.2),
+            };
+          }
+          if (t < 5.6) {
+            const u = norm(t, 2.2, 5.6);
+            const e = easeInOutCubic(u);
+            const turns = u * u * 4.2 * TAU;
+            const rad =
+              (1 - Math.pow(u, 1.4)) * 240 * SCALE +
+              Math.sin(u * PI) * 80 * SCALE;
+            const y = lerp(CY + 145 * SCALE, CY - 30 * SCALE, e);
+            return {
+              x: CX + Math.cos(turns) * rad + cam.shakeX,
+              y: y + Math.sin(turns) * rad * 0.38 + cam.shakeY,
+              active: 1,
+            };
+          }
+          if (t < 9.15) {
+            const u = norm(t, 5.6, 9.15);
+            const freq = 1 + u * 2.4;
+            const ampX = 290 * (1 - u * 0.25) * SCALE;
+            const ampY = 155 * (1 - u * 0.2) * SCALE;
+            const rawSin = Math.sin(u * TAU * freq);
+            const whipX =
+              Math.sign(rawSin) * Math.pow(Math.abs(rawSin), 0.72) * ampX;
+            const whipY = Math.cos(u * TAU * freq * 0.75) * ampY;
+            return {
+              x: CX + whipX + cam.shakeX,
+              y: CY + whipY + cam.shakeY,
+              active: 1,
+            };
+          }
+          if (t < 10.0) {
+            const u = easeOutExpo(norm(t, 9.15, 9.55));
+            const startPos = getSpiritPos(9.149, { shakeX: 0, shakeY: 0 });
+            return {
+              x: lerp(startPos.x, CX, u) + cam.shakeX,
+              y: lerp(startPos.y, CY, u) + cam.shakeY,
+              active: 1 - norm(t, 9.6, 9.95),
+            };
+          }
+          if (t < 12.6) {
+            const u = norm(t, 10.0, 12.6);
+            const pathU = 1 - Math.pow(1 - u, 3.2);
+            const sway =
+              Math.sin(pathU * PI * 2.2) * (240 * (1 - pathU * 0.5)) * SCALE;
+            const y = lerp(CY + 60 * SCALE, CY - 460 * SCALE, pathU);
+            return {
+              x: CX + sway + cam.shakeX,
+              y: y + cam.shakeY,
+              active: 1 - norm(t, 11.7, 12.6),
+            };
+          }
+          return { x: CX, y: -999, active: 0 };
+        }
+        function drawRibbon(points, baseWidth, coreColor, glowColor, alpha) {
+          if (points.length < 3 || alpha <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          const n = points.length;
+          for (let pass = 0; pass < 2; pass++) {
+            ctx.strokeStyle = pass === 0 ? glowColor : coreColor;
+            const widthMult = pass === 0 ? 2.3 : 0.85;
+            ctx.globalCompositeOperation = "lighter";
+            for (let i = 1; i < n; i++) {
+              const ratio = i / (n - 1);
+              const taper = Math.sin(Math.pow(ratio, 0.65) * PI * 0.92);
+              const w = Math.max(0.8, baseWidth * taper * widthMult);
+              ctx.lineWidth = w;
+              ctx.beginPath();
+              ctx.moveTo(points[i - 1].x, points[i - 1].y);
+              ctx.lineTo(points[i].x, points[i].y);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+        function render(t, dt) {
+          const cam = {
+            x: 0,
+            y: 0,
+            z: 0,
+            zoom: 1,
+            roll: 0,
+            shakeX: 0,
+            shakeY: 0,
+          };
+          let shake = 0;
+          if (t >= 4.2 && t < 5.6) {
+            shake = norm(t, 4.2, 5.6) * 5 * SCALE;
+          } else if (t >= 5.6 && t < 9.2) {
+            shake = (4 + norm(t, 5.6, 9.2) * 8) * SCALE;
+            cam.roll = Math.sin((t - 5.6) * 3.8) * 0.16 * norm(t, 5.6, 7.0);
+          } else if (t >= 9.2 && t < 10.0) {
+            if (t < 9.78) {
+              shake = norm(t, 9.2, 9.78) * 14 * SCALE;
+            } else {
+              shake = 0;
+            }
+            cam.zoom = 1 + easeInQuad(norm(t, 9.2, 9.95)) * 0.45;
+          } else if (t >= 10.0 && t < 12.0) {
+            const decay = Math.pow(1 - norm(t, 10.0, 11.4), 2.6);
+            shake = decay * 42 * SCALE;
+            cam.zoom = lerp(1.28, 1.0, easeOutExpo(norm(t, 10.0, 12.0)));
+            cam.roll = Math.sin((t - 10.0) * 18) * 0.05 * decay;
+          }
+          if (shake > 0) {
+            cam.shakeX =
+              Math.sin(t * 97.3) * shake + Math.cos(t * 61.7) * shake * 0.5;
+            cam.shakeY =
+              Math.cos(t * 83.1) * shake + Math.sin(t * 113.9) * shake * 0.5;
+          }
+
+          if (t >= 9.98 && t < 10.15) {
+            const frameIdx = Math.floor((t - 9.98) / 0.042);
+            const inverted = frameIdx % 2 === 0;
+            ctx.fillStyle = inverted ? "#ffffff" : "#050508";
+            ctx.fillRect(0, 0, W, H);
+            ctx.save();
+            ctx.translate(CX + cam.shakeX * 0.5, CY + cam.shakeY * 0.5);
+            ctx.fillStyle = inverted
+              ? "#050508"
+              : frameIdx === 1
+                ? "#ff2a5f"
+                : "#ffffff";
+            const maxR = Math.hypot(W, H);
+            for (let i = 0; i < impactRays.length; i++) {
+              const ray = impactRays[i];
+              const r0 = ray.inner * 90 * SCALE * (frameIdx + 1) * 0.5;
+              const r1 = maxR * ray.len;
+              const a0 = ray.angle - ray.width;
+              const a1 = ray.angle + ray.width;
+              ctx.beginPath();
+              ctx.moveTo(Math.cos(ray.angle) * r0, Math.sin(ray.angle) * r0);
+              ctx.lineTo(Math.cos(a0) * r1, Math.sin(a0) * r1);
+              ctx.lineTo(Math.cos(a1) * r1, Math.sin(a1) * r1);
+              ctx.closePath();
+              ctx.fill();
+            }
+            ctx.rotate(-0.38);
+            ctx.fillStyle = inverted ? "#050508" : "#38bdf8";
+            const slashH = (frameIdx === 0 ? 28 : 64) * SCALE;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, maxR * 1.1, slashH, 0, 0, TAU);
+            ctx.fill();
+            ctx.fillStyle = inverted ? "#ffffff" : "#050508";
+            ctx.beginPath();
+            ctx.arc(0, 0, 36 * SCALE, 0, TAU);
+            ctx.fill();
+            ctx.restore();
+            return;
+          }
+
+          const postClimax = easeInOutCubic(norm(t, 10.1, 13.5));
+          const tensionDark = norm(t, 8.8, 9.8) * (1 - norm(t, 10.0, 10.2));
+          const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+          if (postClimax < 0.01) {
+            const l = 1 - tensionDark * 0.85;
+            skyGrad.addColorStop(
+              0,
+              `rgb(${Math.round(5 * l)}, ${Math.round(8 * l)}, ${Math.round(22 * l)})`,
+            );
+            skyGrad.addColorStop(
+              0.6,
+              `rgb(${Math.round(12 * l)}, ${Math.round(18 * l)}, ${Math.round(42 * l)})`,
+            );
+            skyGrad.addColorStop(
+              1,
+              `rgb(${Math.round(18 * l)}, ${Math.round(28 * l)}, ${Math.round(58 * l)})`,
+            );
+          } else {
+            const p = postClimax;
+            skyGrad.addColorStop(
+              0,
+              `rgb(${Math.round(lerp(8, 14, p))}, ${Math.round(lerp(14, 24, p))}, ${Math.round(lerp(36, 68, p))})`,
+            );
+            skyGrad.addColorStop(
+              0.48,
+              `rgb(${Math.round(lerp(22, 68, p))}, ${Math.round(lerp(32, 52, p))}, ${Math.round(lerp(72, 118, p))})`,
+            );
+            skyGrad.addColorStop(
+              0.82,
+              `rgb(${Math.round(lerp(35, 198, p))}, ${Math.round(lerp(45, 96, p))}, ${Math.round(lerp(88, 132, p))})`,
+            );
+            skyGrad.addColorStop(
+              1,
+              `rgb(${Math.round(lerp(28, 250, p))}, ${Math.round(lerp(40, 192, p))}, ${Math.round(lerp(76, 125, p))})`,
+            );
+          }
+          ctx.fillStyle = skyGrad;
+          ctx.fillRect(0, 0, W, H);
+          const starVis = (1 - tensionDark) * (1 - postClimax * 0.45);
+          if (starVis > 0.02) {
+            ctx.save();
+            for (let i = 0; i < stars.length; i++) {
+              const s = stars[i];
+              const tw = 0.45 + 0.55 * Math.sin(t * 3.2 + s.phase);
+              const sx = CX + s.x * W * 0.55 + cam.shakeX * 0.2;
+              const sy = CY + s.y * H * 0.55 + cam.shakeY * 0.2;
+              ctx.fillStyle = `hsla(${s.hue}, 85%, 88%, ${starVis * tw})`;
+              ctx.beginPath();
+              ctx.arc(sx, sy, s.size * SCALE, 0, TAU);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+
+          const moonFade = 1 - norm(t, 5.8, 7.2);
+          if (moonFade > 0.01) {
+            const my =
+              CY - 145 * SCALE - easeInQuad(norm(t, 3.0, 6.2)) * 90 * SCALE;
+            const mr = (78 + norm(t, 0, 5.5) * 14) * SCALE;
+            ctx.save();
+            ctx.globalAlpha = moonFade;
+            const halo = ctx.createRadialGradient(
+              CX,
+              my,
+              mr * 0.2,
+              CX,
+              my,
+              mr * 3.4,
+            );
+            halo.addColorStop(0, "rgba(224, 242, 254, 0.95)");
+            halo.addColorStop(0.28, "rgba(125, 211, 252, 0.35)");
+            halo.addColorStop(0.65, "rgba(56, 189, 248, 0.08)");
+            halo.addColorStop(1, "rgba(56, 189, 248, 0)");
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(CX, my, mr * 3.4, 0, TAU);
+            ctx.fill();
+            ctx.fillStyle = "#f0f9ff";
+            ctx.beginPath();
+            ctx.arc(CX, my, mr, 0, TAU);
+            ctx.fill();
+            ctx.restore();
+          }
+          if (t >= 10.15) {
+            const sunP = easeOutExpo(norm(t, 10.15, 13.8));
+            const sunY = lerp(
+              CY,
+              CY + H * 0.16,
+              easeInOutCubic(norm(t, 10.5, 15.0)),
+            );
+            const sunR = lerp(120, 92, sunP) * SCALE;
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            const sunGlow = ctx.createRadialGradient(
+              CX + cam.shakeX * 0.3,
+              sunY + cam.shakeY * 0.3,
+              sunR * 0.1,
+              CX,
+              sunY,
+              sunR * 5.5,
+            );
+            sunGlow.addColorStop(0, `rgba(255, 253, 235, ${0.95 * sunP})`);
+            sunGlow.addColorStop(0.2, `rgba(253, 224, 71, ${0.55 * sunP})`);
+            sunGlow.addColorStop(0.5, `rgba(244, 114, 182, ${0.24 * sunP})`);
+            sunGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+            ctx.fillStyle = sunGlow;
+            ctx.beginPath();
+            ctx.arc(CX, sunY, sunR * 5.5, 0, TAU);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(254, 240, 138, ${0.42 * (1 - norm(t, 13.5, 15.0) * 0.3)})`;
+            ctx.lineWidth = 2.5 * SCALE;
+            ctx.beginPath();
+            ctx.arc(
+              CX,
+              sunY,
+              sunR * (1.65 + sunP * 0.35),
+              -PI * 0.85,
+              PI * 0.65,
+            );
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (t < 6.4) {
+            const waterVis = 1 - norm(t, 5.2, 6.4);
+            const horizonY =
+              CY + 85 * SCALE + easeInQuad(norm(t, 4.2, 6.4)) * 220 * SCALE;
+            ctx.save();
+            ctx.globalAlpha = waterVis;
+            const waterGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+            waterGrad.addColorStop(0, "rgba(14, 28, 58, 0.88)");
+            waterGrad.addColorStop(0.5, "rgba(7, 13, 30, 0.96)");
+            waterGrad.addColorStop(1, "rgba(3, 6, 15, 1)");
+            ctx.fillStyle = waterGrad;
+            ctx.fillRect(0, horizonY, W, H - horizonY);
+            ctx.strokeStyle = "rgba(125, 211, 252, 0.45)";
+            ctx.lineWidth = 1.4 * SCALE;
+            ctx.beginPath();
+            ctx.moveTo(0, horizonY);
+            ctx.lineTo(W, horizonY);
+            ctx.stroke();
+            if (t >= 0.25 && t < 1.15) {
+              const du = easeInQuad(norm(t, 0.25, 1.15));
+              const dy = lerp(-30 * SCALE, horizonY + 60 * SCALE, du);
+              ctx.fillStyle = "#e0f2fe";
+              ctx.shadowColor = "#38bdf8";
+              ctx.shadowBlur = 14 * SCALE;
+              ctx.beginPath();
+              ctx.ellipse(CX, dy, 3.2 * SCALE, 8.5 * SCALE, 0, 0, TAU);
+              ctx.fill();
+              ctx.shadowBlur = 0;
+            }
+            if (t >= 1.15) {
+              for (let rIdx = 0; rIdx < 5; rIdx++) {
+                const rt = t - 1.15 - rIdx * 0.42;
+                if (rt > 0 && rt < 3.8) {
+                  const ru = rt / 3.8;
+                  const rx = easeOutQuad(ru) * 440 * SCALE;
+                  const ry = rx * 0.22;
+                  const alpha = (1 - ru) * 0.7;
+                  ctx.strokeStyle = `rgba(125, 211, 252, ${alpha})`;
+                  ctx.lineWidth = (2.4 * (1 - ru) + 0.5) * SCALE;
+                  ctx.beginPath();
+                  ctx.ellipse(CX, horizonY + 60 * SCALE, rx, ry, 0, 0, TAU);
+                  ctx.stroke();
+                }
+              }
+            }
+            if (t >= 2.2) {
+              ctx.globalCompositeOperation = "lighter";
+              const liftGlobal = norm(t, 2.2, 5.8);
+              for (let i = 0; i < droplets.length; i++) {
+                const d = droplets[i];
+                const localU = clamp(
+                  (liftGlobal - d.liftDelay) / (1 - d.liftDelay),
+                  0,
+                  1,
+                );
+                if (localU <= 0) continue;
+                const vortexPull = easeInExpo(norm(t, 3.8, 5.8));
+                const curAngle =
+                  d.angle + localU * d.spin * (1 + vortexPull * 3.5);
+                const curRad = d.radius * (1 - vortexPull * 0.94) * SCALE;
+                const floatY =
+                  horizonY +
+                  d.baseY * SCALE * 0.35 -
+                  easeInOutCubic(localU) * 340 * SCALE * d.liftSpeed;
+                const targetY = CY - 30 * SCALE;
+                const px = CX + Math.cos(curAngle) * curRad + cam.shakeX;
+                const py =
+                  lerp(floatY, targetY, vortexPull) +
+                  Math.sin(curAngle) * curRad * 0.28 +
+                  cam.shakeY;
+                const sz = d.size * SCALE * (1 - vortexPull * 0.4);
+                ctx.fillStyle = `hsla(${d.hue}, 95%, 78%, ${0.85 * waterVis})`;
+                ctx.beginPath();
+                ctx.arc(px, py, sz, 0, TAU);
+                ctx.fill();
+              }
+            }
+            ctx.restore();
+          }
+
+          if (t >= 5.2 && t < 9.5) {
+            const flightAlpha = norm(t, 5.2, 5.9) * (1 - norm(t, 9.1, 9.5));
+            const uFlight = norm(t, 5.2, 9.4);
+            const camZ = easeInQuad(uFlight) * 9200;
+            const flightCam = {
+              x: Math.sin(uFlight * 10) * 120,
+              y: Math.cos(uFlight * 7) * 55,
+              z: camZ,
+              zoom: cam.zoom,
+              roll: cam.roll,
+              shakeX: cam.shakeX,
+              shakeY: cam.shakeY,
+            };
+            ctx.save();
+            ctx.globalAlpha = flightAlpha;
+            for (let i = pillars.length - 1; i >= 0; i--) {
+              const p = pillars[i];
+              const dz = p.z - flightCam.z;
+              if (dz <= 25 || dz > 3400) continue;
+              const fade =
+                clamp(1 - dz / 3400, 0, 1) * clamp((dz - 25) / 140, 0, 1);
+              const leftTop = project3D(
+                p.cx - p.gap,
+                p.cy - p.height * 0.5,
+                p.z,
+                flightCam,
+              );
+              const leftBot = project3D(
+                p.cx - p.gap,
+                p.cy + p.height * 0.5,
+                p.z,
+                flightCam,
+              );
+              const rightTop = project3D(
+                p.cx + p.gap,
+                p.cy - p.height * 0.5,
+                p.z,
+                flightCam,
+              );
+              const rightBot = project3D(
+                p.cx + p.gap,
+                p.cy + p.height * 0.5,
+                p.z,
+                flightCam,
+              );
+              if (leftTop && leftBot && rightTop && rightBot) {
+                const wLine = Math.max(1.2, 16 * leftTop.scale);
+                ctx.strokeStyle = `hsla(${p.hue}, 90%, 68%, ${fade * 0.78})`;
+                ctx.lineWidth = wLine;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.moveTo(leftTop.x, leftTop.y);
+                ctx.lineTo(leftBot.x, leftBot.y);
+                ctx.moveTo(rightTop.x, rightTop.y);
+                ctx.lineTo(rightBot.x, rightBot.y);
+                ctx.stroke();
+                const beamL = project3D(
+                  p.cx - p.gap * 1.28,
+                  p.cy - p.height * 0.42,
+                  p.z,
+                  flightCam,
+                );
+                const beamR = project3D(
+                  p.cx + p.gap * 1.28,
+                  p.cy - p.height * 0.42,
+                  p.z,
+                  flightCam,
+                );
+                if (beamL && beamR) {
+                  ctx.lineWidth = wLine * 1.25;
+                  ctx.beginPath();
+                  ctx.moveTo(beamL.x, beamL.y);
+                  ctx.lineTo(beamR.x, beamR.y);
+                  ctx.stroke();
+                }
+              }
+            }
+            const speedIntensity = norm(t, 5.6, 8.8);
+            ctx.globalCompositeOperation = "lighter";
+            const numLines = 48;
+            const outerR = Math.hypot(W, H) * 0.65;
+            for (let i = 0; i < numLines; i++) {
+              const a = (i / numLines) * TAU + Math.sin(i * 12.7) * 0.1;
+              const pulse = (t * 9 + i * 0.37) % 1;
+              const rStart = lerp(180 * SCALE, outerR * 0.85, pulse);
+              const rEnd = rStart + (90 + speedIntensity * 220) * SCALE;
+              ctx.strokeStyle =
+                i % 3 === 0
+                  ? `rgba(244, 114, 182, ${0.32 * speedIntensity * flightAlpha})`
+                  : `rgba(56, 189, 248, ${0.38 * speedIntensity * flightAlpha})`;
+              ctx.lineWidth = (1.2 + (i % 3)) * SCALE;
+              ctx.beginPath();
+              ctx.moveTo(CX + Math.cos(a) * rStart, CY + Math.sin(a) * rStart);
+              ctx.lineTo(CX + Math.cos(a) * rEnd, CY + Math.sin(a) * rEnd);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          if (t >= 9.15 && t < 9.98) {
+            const compU = norm(t, 9.15, 9.78);
+            const freeze = t >= 9.78;
+            ctx.save();
+            const cx = CX + cam.shakeX;
+            const cy = CY + cam.shakeY;
+            const implodeR =
+              (1 - easeOutExpo(compU)) * Math.max(W, H) * 0.65 + 8 * SCALE;
+            ctx.strokeStyle = freeze ? "#ff2a5f" : "rgba(125, 211, 252, 0.9)";
+            ctx.lineWidth = (freeze ? 2.5 : 10 * (1 - compU) + 2) * SCALE;
+            ctx.beginPath();
+            ctx.arc(cx, cy, implodeR, 0, TAU);
+            ctx.stroke();
+            if (t >= 9.65) {
+              const gleamU = norm(t, 9.65, 9.96);
+              const len = (220 + gleamU * 680) * SCALE;
+              ctx.save();
+              ctx.translate(cx, cy);
+              ctx.rotate(-0.38);
+              ctx.globalCompositeOperation = "lighter";
+              const gGrad = ctx.createLinearGradient(-len, 0, len, 0);
+              gGrad.addColorStop(0, "rgba(56, 189, 248, 0)");
+              gGrad.addColorStop(0.45, "rgba(244, 114, 182, 0.9)");
+              gGrad.addColorStop(0.5, "#ffffff");
+              gGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.9)");
+              gGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
+              ctx.fillStyle = gGrad;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, len, (freeze ? 3.5 : 8) * SCALE, 0, 0, TAU);
+              ctx.fill();
+              ctx.fillStyle = "#ffffff";
+              ctx.shadowColor = "#f472b6";
+              ctx.shadowBlur = 28 * SCALE;
+              ctx.beginPath();
+              ctx.arc(0, 0, (freeze ? 6 : 14) * SCALE, 0, TAU);
+              ctx.fill();
+              ctx.restore();
+            }
+            ctx.restore();
+          }
+
+          const spirit = getSpiritPos(t, cam);
+          if (spirit.active > 0.01 && t < 12.7) {
+            dragonTrail.length = 0;
+            const trailSpan = t >= 10.0 ? 0.55 : t >= 5.6 ? 0.34 : 0.48;
+            const samples = 34;
+            for (let i = 0; i <= samples; i++) {
+              const sampleT = Math.max(1.5, t - trailSpan * (1 - i / samples));
+              if (t >= 10.0 && sampleT < 10.0) continue;
+              const pt = getSpiritPos(sampleT, cam);
+              dragonTrail.push(pt);
+            }
+            const isPostSlash = t >= 10.0;
+            const baseWidth = (isPostSlash ? 46 : t >= 5.6 ? 24 : 15) * SCALE;
+            const glowCol = isPostSlash
+              ? "rgba(250, 204, 21, 0.55)"
+              : "rgba(56, 189, 248, 0.52)";
+            const coreCol = isPostSlash ? "#ffffff" : "#e0f2fe";
+            drawRibbon(dragonTrail, baseWidth, coreCol, glowCol, spirit.active);
+            if (t >= 4.5) {
+              const secPoints = dragonTrail.map((p, idx) => {
+                const wave =
+                  Math.sin(t * 18 + idx * 0.45) *
+                  (isPostSlash ? 28 : 14) *
+                  SCALE;
+                return { x: p.x + wave, y: p.y - wave * 0.6 };
+              });
+              drawRibbon(
+                secPoints,
+                baseWidth * 0.48,
+                "#fdf2f8",
+                "rgba(244, 114, 182, 0.65)",
+                spirit.active * norm(t, 4.5, 5.5),
+              );
+            }
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = spirit.active;
+            const headR = baseWidth * 1.9;
+            const hGrad = ctx.createRadialGradient(
+              spirit.x,
+              spirit.y,
+              0,
+              spirit.x,
+              spirit.y,
+              headR,
+            );
+            hGrad.addColorStop(0, "#ffffff");
+            hGrad.addColorStop(
+              0.35,
+              isPostSlash
+                ? "rgba(253, 224, 71, 0.85)"
+                : "rgba(56, 189, 248, 0.85)",
+            );
+            hGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
+            ctx.fillStyle = hGrad;
+            ctx.beginPath();
+            ctx.arc(spirit.x, spirit.y, headR, 0, TAU);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          if (t >= 10.15) {
+            const rawDt = t - 10.0;
+            const remappedT =
+              rawDt < 0.3
+                ? rawDt * 1.65
+                : 0.495 + (1 - Math.exp(-(rawDt - 0.3) * 0.85)) * 1.35;
+            const burstFade = 1 - easeInQuad(norm(t, 12.2, 14.6));
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            if (t < 13.0) {
+              const ringU = easeOutExpo(norm(t, 10.1, 12.8));
+              const ringAlpha = 1 - norm(t, 10.8, 13.0);
+              const rMain = ringU * Math.max(W, H) * 0.82;
+              ctx.strokeStyle = `rgba(125, 211, 252, ${ringAlpha * 0.75})`;
+              ctx.lineWidth = (18 * (1 - ringU) + 1.5) * SCALE;
+              ctx.beginPath();
+              ctx.arc(CX + cam.shakeX, CY + cam.shakeY, rMain, 0, TAU);
+              ctx.stroke();
+              ctx.save();
+              ctx.translate(CX + cam.shakeX, CY + cam.shakeY);
+              ctx.rotate(-0.38);
+              ctx.strokeStyle = `rgba(253, 224, 71, ${ringAlpha * 0.9})`;
+              ctx.lineWidth = (26 * (1 - ringU) + 2) * SCALE;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, rMain * 1.25, rMain * 0.24, 0, 0, TAU);
+              ctx.stroke();
+              ctx.restore();
+            }
+            if (burstFade > 0.01) {
+              const sparkCam = {
+                x: 0,
+                y: 0,
+                z: -720,
+                zoom: cam.zoom,
+                roll: cam.roll,
+                shakeX: cam.shakeX,
+                shakeY: cam.shakeY,
+              };
+              for (let i = 0; i < burstSparks.length; i++) {
+                const sp = burstSparks[i];
+                const decel = (1 - Math.exp(-remappedT * 2.1)) / 2.1;
+                const px = sp.vx * decel;
+                const py = sp.vy * decel + remappedT * remappedT * 38;
+                const pz = sp.vz * decel;
+                const tailFactor = Math.max(
+                  0.01,
+                  decel - 0.045 * Math.exp(-remappedT * 1.4),
+                );
+                const tx = sp.vx * tailFactor;
+                const ty = sp.vy * tailFactor + remappedT * remappedT * 34;
+                const tz = sp.vz * tailFactor;
+                const pHead = project3D(px, py, pz, sparkCam);
+                const pTail = project3D(tx, ty, tz, sparkCam);
+                if (pHead && pTail) {
+                  const twinkle = 0.6 + 0.4 * Math.sin(t * 14 + sp.twinkle);
+                  ctx.strokeStyle = sp.color;
+                  ctx.globalAlpha = burstFade * twinkle;
+                  ctx.lineWidth = Math.max(1.0, sp.size * pHead.scale * 0.9);
+                  ctx.lineCap = "round";
+                  ctx.beginPath();
+                  ctx.moveTo(pTail.x, pTail.y);
+                  ctx.lineTo(pHead.x, pHead.y);
+                  ctx.stroke();
+                }
+              }
+              for (let i = 0; i < shockShards.length; i++) {
+                const sh = shockShards[i];
+                const dist =
+                  sh.speed * (1 - Math.exp(-remappedT * 1.8)) * SCALE;
+                const sx = CX + Math.cos(sh.angle) * dist + cam.shakeX;
+                const sy = CY + Math.sin(sh.angle) * dist + cam.shakeY;
+                const rot = sh.rot + remappedT * sh.rotSpeed;
+                const sz = sh.size * SCALE * burstFade;
+                ctx.save();
+                ctx.translate(sx, sy);
+                ctx.rotate(rot);
+                ctx.globalAlpha = burstFade * 0.85;
+                ctx.fillStyle = `hsla(${sh.hue}, 95%, 78%, 0.9)`;
+                ctx.beginPath();
+                ctx.moveTo(0, -sz);
+                ctx.lineTo(sz * sh.aspect, 0);
+                ctx.lineTo(0, sz);
+                ctx.lineTo(-sz * sh.aspect, 0);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+              }
+            }
+            if (t < 10.7) {
+              const flashAlpha = Math.pow(1 - norm(t, 10.15, 10.7), 2.2) * 0.85;
+              ctx.fillStyle = `rgba(255, 250, 240, ${flashAlpha})`;
+              ctx.fillRect(0, 0, W, H);
+            }
+            ctx.restore();
+          }
+
+          const introPetals = 1 - norm(t, 2.6, 3.8);
+          const outroPetals = easeInOutCubic(norm(t, 11.0, 12.6));
+          const petalAlpha = Math.max(introPetals * 0.65, outroPetals);
+          if (petalAlpha > 0.01) {
+            ctx.save();
+            const isOutro = t > 10.0;
+            const settleTime = isOutro
+              ? t - 10.0 - Math.pow(norm(t, 13.0, 15.0), 2) * 0.45
+              : t;
+            for (let i = 0; i < petals.length; i++) {
+              const p = petals[i];
+              if (!isOutro && i > 42) continue;
+              const speedMult = isOutro ? 1.15 : 0.55;
+              let nx = (p.x + p.vx * settleTime * speedMult) % 2.4;
+              if (nx < -1.2) nx += 2.4;
+              let ny = (p.y + p.vy * settleTime * speedMult) % 2.2;
+              if (ny > 1.1) ny -= 2.2;
+              const sway =
+                Math.sin(settleTime * 2.2 + p.swayPhase) * 28 * SCALE * p.z;
+              const px = CX + nx * W * 0.55 + sway + cam.shakeX * 0.4 * p.z;
+              const py = CY + ny * H * 0.55 + cam.shakeY * 0.4 * p.z;
+              const rot = p.rot + settleTime * p.rotSpeed * 0.6;
+              const flip = Math.cos(settleTime * 2.6 + p.swayPhase);
+              const r = p.size * SCALE * p.z * (isOutro ? 1.0 : 0.8);
+              ctx.globalAlpha =
+                petalAlpha * clamp(1.3 - Math.abs(p.z - 1) * 0.7, 0.35, 0.95);
+              const fill = isOutro && p.gold ? "#fef08a" : "#fbcfe8";
+              const glow =
+                isOutro && p.gold
+                  ? "rgba(250, 204, 21, 0.8)"
+                  : "rgba(244, 114, 182, 0.65)";
+              drawPetal(px, py, r, rot, flip, fill, glow);
+            }
+            ctx.restore();
+          }
+
+          let barRatio = 0.085;
+          if (t >= 3.0 && t < 10.0) {
+            barRatio = lerp(0.085, 0.135, easeInQuad(norm(t, 3.0, 9.8)));
+          } else if (t >= 10.0) {
+            barRatio = lerp(0.135, 0.035, easeOutExpo(norm(t, 10.0, 10.5)));
+          }
+          const barH = Math.round(H * barRatio);
+          const vig = ctx.createRadialGradient(
+            CX,
+            CY,
+            Math.min(W, H) * 0.35,
+            CX,
+            CY,
+            Math.hypot(W, H) * 0.62,
+          );
+          vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+          vig.addColorStop(1, `rgba(2, 4, 12, ${0.42 - postClimax * 0.18})`);
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, W, H);
+          if (barH > 0) {
+            ctx.fillStyle = "#030408";
+            ctx.fillRect(0, 0, W, barH);
+            ctx.fillRect(0, H - barH, W, barH);
+          }
+          if (t < 0.8) {
+            ctx.fillStyle = `rgba(5, 6, 10, ${1 - easeOutQuad(t / 0.8)})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+        }
+        let startTime = null;
+        let lastTime = 0;
+        let animId = null;
+        let finished = false;
+        function tick(now) {
+          if (startTime === null) {
+            startTime = now;
+            lastTime = now;
+          }
+          const elapsed = (now - startTime) * 0.001;
+          const dt = Math.min(0.05, (now - lastTime) * 0.001);
+          lastTime = now;
+          const clampedT = Math.min(elapsed, DURATION);
+          render(clampedT, dt);
+          progressBar.style.width = `${(clampedT / DURATION) * 100}%`;
+          if (elapsed < DURATION) {
+            animId = requestAnimationFrame(tick);
+          } else if (!finished) {
+            finished = true;
+            replayBtn.classList.add("visible");
+          }
+        }
+        function startPlayback() {
+          if (animId) cancelAnimationFrame(animId);
+          initScene();
+          finished = false;
+          startTime = null;
+          replayBtn.classList.remove("visible");
+          progressBar.style.width = "0%";
+          animId = requestAnimationFrame(tick);
+        }
+        replayBtn.addEventListener("click", startPlayback);
+        startPlayback();
+      })();
+    </script>
+  </body>
+</html>

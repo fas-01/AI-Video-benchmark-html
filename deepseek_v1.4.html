@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>光の鳥 — 15秒の誕生</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 48%, #0a1930 0%, #050a16 38%, #010207 72%, #000 100%);
+  }
+  #c {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at center, rgba(0,0,0,0) 34%, rgba(0,0,0,.18) 62%, rgba(0,0,0,.62) 100%);
+    mix-blend-mode: multiply;
+  }
+  #vignette::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, rgba(90,170,255,.035), transparent 30%, transparent 72%, rgba(255,80,200,.03));
+    mix-blend-mode: screen;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="vignette"></div>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const TAU = Math.PI * 2;
+  const CYCLE = 15;
+  const BURST = 7.25;
+
+  let W = 0;
+  let H = 0;
+  let CX = 0;
+  let CY = 0;
+  let UNIT = 0;
+  let DPR = 1;
+
+  function clamp(x, a, b) {
+    return x < a ? a : x > b ? b : x;
+  }
+
+  function smoothstep(a, b, x) {
+    const v = clamp((x - a) / (b - a), 0, 1);
+    return v * v * (3 - 2 * v);
+  }
+
+  function easeOutCubic(x) {
+    x = clamp(x, 0, 1);
+    return 1 - Math.pow(1 - x, 3);
+  }
+
+  function hash(n) {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return x - Math.floor(x);
+  }
+
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 1.75);
+    canvas.width = Math.max(1, Math.floor(W * DPR));
+    canvas.height = Math.max(1, Math.floor(H * DPR));
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    CX = W * 0.5;
+    CY = H * 0.5;
+    UNIT = Math.min(W, H);
+  }
+
+  resize();
+  window.addEventListener('resize', resize, { passive: true });
+
+  const STARS = [];
+  for (let i = 0; i < 260; i++) {
+    STARS.push({
+      x: hash(i + 1),
+      y: hash(i + 101),
+      r: 0.35 + hash(i + 201) * 1.65,
+      phase: hash(i + 301) * TAU,
+      tw: 0.45 + hash(i + 401) * 2.2,
+      vx: hash(i + 501) * 7 - 3.5,
+      vy: hash(i + 601) * 7 - 3.5
+    });
+  }
+
+  function drawNebula(t, elapsed) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const x1 = CX + Math.sin(elapsed * 0.19) * W * 0.18;
+    const y1 = CY + Math.cos(elapsed * 0.16) * H * 0.14;
+    const g1 = ctx.createRadialGradient(x1, y1, 0, x1, y1, UNIT * 0.72);
+    g1.addColorStop(0, 'rgba(30,130,255,0.085)');
+    g1.addColorStop(0.42, 'rgba(20,80,170,0.035)');
+    g1.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, W, H);
+
+    const x2 = CX + Math.cos(elapsed * 0.14 + 2.3) * W * 0.22;
+    const y2 = CY + Math.sin(elapsed * 0.11 + 1.1) * H * 0.18;
+    const g2 = ctx.createRadialGradient(x2, y2, 0, x2, y2, UNIT * 0.66);
+    g2.addColorStop(0, 'rgba(255,60,195,0.055)');
+    g2.addColorStop(0.5, 'rgba(120,30,150,0.025)');
+    g2.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.restore();
+  }
+
+  function drawStars(elapsed) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < STARS.length; i++) {
+      const s = STARS[i];
+      let x = s.x * W + elapsed * s.vx;
+      let y = s.y * H + elapsed * s.vy;
+      x = ((x % W) + W) % W;
+      y = ((y % H) + H) % H;
+      const twinkle = 0.5 + 0.5 * Math.sin(elapsed * s.tw + s.phase);
+      const a = 0.12 + twinkle * 0.5;
+      ctx.fillStyle = `rgba(190,230,255,${a})`;
+      ctx.beginPath();
+      ctx.arc(x, y, s.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawCore(t, elapsed) {
+    const fadeIn = smoothstep(0, 0.65, t);
+    const fadeOut = 1 - smoothstep(BURST - 0.02, BURST + 0.55, t);
+    const a = fadeIn * fadeOut;
+    if (a <= 0.002) return;
+
+    const gather = smoothstep(0.8, 6.8, t);
+    const compression = smoothstep(6.0, 7.22, t);
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * (3.5 + 8.0 * gather));
+    const u = UNIT / 900;
+
+    const r = (12 + 36 * gather + 9 * pulse) * (1 - 0.32 * compression) * u;
+    if (r <= 0.05) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const glow = ctx.createRadialGradient(CX, CY, 0, CX, CY, Math.max(1, r * 7.5));
+    glow.addColorStop(0, `rgba(255,255,255,${0.96 * a})`);
+    glow.addColorStop(0.07, `rgba(175,246,255,${0.86 * a})`);
+    glow.addColorStop(0.22, `rgba(80,210,255,${0.38 * a})`);
+    glow.addColorStop(0.5, `rgba(255,60,200,${0.16 * a})`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(CX, CY, r * 7.5, 0, TAU);
+    ctx.fill();
+
+    for (let k = 0; k < 3; k++) {
+      const rr = r * (2.0 + k * 0.78) * (1 - 0.18 * compression);
+      const ang = elapsed * (0.8 + k * 0.52) + k * 2.05;
+      const arcLen = 1.1 + pulse * 0.9 + k * 0.18;
+      ctx.beginPath();
+      ctx.arc(CX, CY, rr, ang, ang + arcLen);
+      ctx.strokeStyle = `hsla(${185 + k * 58},100%,75%,${a * (0.38 - k * 0.075)})`;
+      ctx.lineWidth = Math.max(1, (2.2 - k * 0.42) * u);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(CX, CY, rr, ang + Math.PI + 0.35, ang + Math.PI + 0.35 + arcLen * 0.72);
+      ctx.strokeStyle = `hsla(${205 + k * 46},100%,78%,${a * (0.28 - k * 0.06)})`;
+      ctx.lineWidth = Math.max(1, (1.5 - k * 0.25) * u);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = `rgba(255,255,255,${0.88 * a})`;
+    ctx.beginPath();
+    ctx.arc(CX, CY, Math.max(1, r * 0.56), 0, TAU);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawGatherParticles(t, elapsed) {
+    const fadeIn = smoothstep(0.2, 1.1, t);
+    const dead = 1 - smoothstep(BURST - 0.02, BURST + 0.35, t);
+    const a = fadeIn * dead;
+    if (a <= 0.002) return;
+
+    const gather = smoothstep(0.6, 7.0, t);
+    const compression = smoothstep(6.2, 7.25, t);
+    const u = UNIT / 900;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    const N = 185;
+    for (let i = 0; i < N; i++) {
+      const r1 = hash(i + 11);
+      const r2 = hash(i + 211);
+      const r3 = hash(i + 411);
+
+      const angle = i * 2.399963 + elapsed * (0.18 + 1.75 * gather) * (0.35 + r1 * 1.25);
+      const baseR = (110 + 430 * r2) * (1 - 0.915 * gather);
+      const rad = baseR * (0.42 + 0.58 * r3) * (1 - 0.24 * compression);
+
+      const x = CX + Math.cos(angle) * rad;
+      const y = CY + Math.sin(angle) * rad * (0.68 + 0.14 * Math.sin(i * 0.73));
+
+      const prevAngle = angle - (0.04 + 0.52 * gather);
+      const prevX = CX + Math.cos(prevAngle) * rad;
+      const prevY = CY + Math.sin(prevAngle) * rad * (0.68 + 0.14 * Math.sin(i * 0.73));
+
+      const alpha = a * (0.13 + 0.72 * r1) * (0.32 + 0.68 * gather);
+      const hue = 176 + r2 * 150;
+
+      ctx.strokeStyle = `hsla(${hue},100%,70%,${alpha})`;
+      ctx.lineWidth = Math.max(0.55, (0.8 + r3 * 2.0) * u);
+      ctx.beginPath();
+      ctx.moveTo(prevX, prevY);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      if (r3 > 0.84) {
+        ctx.fillStyle = `hsla(${hue},100%,84%,${alpha * 1.25})`;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(0.6, 1.45 * u), 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawBurst(t) {
+    const e = t - BURST;
+    if (e < 0 || e > 5.2) return;
+
+    const u = UNIT / 900;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    for (let i = 0; i < 4; i++) {
+      const life = 0.82 + i * 0.18;
+      const p = clamp(e / life, 0, 1);
+      if (p >= 1) continue;
+      const rr = easeOutCubic(p) * UNIT * (0.46 + i * 0.13);
+      const alpha = Math.pow(1 - p, 2) * (0.76 - i * 0.105);
+      ctx.beginPath();
+      ctx.arc(CX, CY, rr, 0, TAU);
+      ctx.strokeStyle = `hsla(${190 + i * 52},100%,72%,${alpha})`;
+      ctx.lineWidth = Math.max(1, (10 - i * 1.8) * (1 - p) * u + 1);
+      ctx.stroke();
+    }
+
+    const rayAlpha = Math.exp(-e * 1.8);
+    if (rayAlpha > 0.01) {
+      const N = 34;
+      for (let i = 0; i < N; i++) {
+        const r1 = hash(i + 88);
+        const r2 = hash(i + 188);
+        const ang = (i / N) * TAU + e * 0.16 + r1 * 0.065;
+        const inner = UNIT * (0.018 + 0.04 * r2);
+        const len = UNIT * (0.24 + 0.55 * r2) * easeOutCubic(Math.min(1, e * 2.7));
+        const x1 = CX + Math.cos(ang) * inner;
+        const y1 = CY + Math.sin(ang) * inner;
+        const x2 = CX + Math.cos(ang) * len;
+        const y2 = CY + Math.sin(ang) * len;
+        ctx.strokeStyle = `hsla(${180 + r1 * 160},100%,76%,${0.3 * rayAlpha * (0.25 + r2)})`;
+        ctx.lineWidth = Math.max(1, (1 + r2 * 3.2) * u);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    }
+
+    const fade = 1 - smoothstep(2.9, 5.1, e);
+    const N = 245;
+    for (let i = 0; i < N; i++) {
+      const r1 = hash(i + 600);
+      const r2 = hash(i + 800);
+      const r3 = hash(i + 1000);
+      const r4 = hash(i + 1200);
+
+      const ang = r1 * TAU;
+      const speed = (170 + 930 * r2) * u;
+      const drag = 1 - Math.exp(-e * 2.4);
+      const dist = speed * drag;
+      const grav = 0.5 * e * e * 30 * u;
+
+      const px = CX + Math.cos(ang) * dist + Math.sin(e * 4 + i) * 4.5 * u;
+      const py = CY + Math.sin(ang) * dist * 0.76 + grav + Math.cos(e * 3 + i) * 4.5 * u;
+
+      const pe = Math.max(0, e - 0.035);
+      const prevDrag = 1 - Math.exp(-pe * 2.4);
+      const prevDist = speed * prevDrag;
+      const prevGrav = 0.5 * pe * pe * 30 * u;
+      const prevX = CX + Math.cos(ang) * prevDist + Math.sin(pe * 4 + i) * 4.5 * u;
+      const prevY = CY + Math.sin(ang) * prevDist * 0.76 + prevGrav + Math.cos(pe * 3 + i) * 4.5 * u;
+
+      const alpha = fade * (0.22 + 0.78 * r3) * (0.38 + 0.62 * Math.exp(-e * 0.36));
+      if (alpha <= 0.002) continue;
+
+      const hue = 168 + r4 * 185;
+      ctx.strokeStyle = `hsla(${hue},100%,${60 + r3 * 25}%,${alpha})`;
+      ctx.lineWidth = Math.max(0.55, (0.75 + r4 * 3.1) * u);
+      ctx.beginPath();
+      ctx.moveTo(prevX, prevY);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+
+      if (r4 > 0.93) {
+        ctx.fillStyle = `hsla(${hue},100%,86%,${alpha})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1, 2.2 * u), 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function getBirdState(t) {
+    const emerge = smoothstep(BURST + 0.05, BURST + 0.95, t);
+    const travel = smoothstep(8.2, 12.6, t);
+    const dissolve = smoothstep(12.5, 14.4, t);
+    const alpha = emerge * (1 - dissolve);
+
+    const arc = Math.sin(travel * Math.PI);
+    const x = CX + arc * W * 0.26;
+    const y = CY - arc * H * 0.108 + Math.sin((t - 8.0) * 2.2) * H * 0.014 * emerge;
+    const rot = -Math.cos(travel * Math.PI) * 0.14 * emerge
+      + Math.sin((t - 8.0) * 1.5) * 0.018 * emerge;
+
+    const base = Math.min(W * 0.72, H * 0.80) / 340;
+    const scale = base * (0.55 + 0.45 * emerge) * (1 - 0.12 * dissolve);
+
+    return { x, y, rot, scale, alpha, emerge, dissolve, travel };
+  }
+
+  function drawWing(side, flap, alpha, t, far) {
+    const shoulderX = 16;
+    const shoulderY = -3;
+    const count = 9;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    for (let i = 0; i < count; i++) {
+      const k = i / (count - 1);
+      const wave = Math.sin((t - 8.0) * 4.4 + k * 0.72 + (side < 0 ? 0 : 0.55));
+      const ang = side * (2.12 - 0.62 * k + (flap - 0.5) * 0.42 + wave * 0.04);
+      const len = (103 + (1 - k) * 66) * (0.72 + 0.28 * flap + 0.055 * Math.sin((t - 8.0) * 3.4 + k * 2.0));
+
+      const tipX = shoulderX + Math.cos(ang) * len;
+      const tipY = shoulderY + Math.sin(ang) * len;
+
+      const c1x = shoulderX - 12 - k * 10;
+      const c1y = shoulderY + side * (18 + k * 22);
+      const c2x = tipX + 28 + k * 22;
+      const c2y = tipY - side * (4 + k * 10);
+
+      const hue = 176 + k * 128 + (far ? 8 : 0);
+
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tipX, tipY);
+
+      ctx.strokeStyle = `hsla(${hue},100%,68%,${alpha * (far ? 0.07 : 0.11) * (0.7 + k * 0.3)})`;
+      ctx.lineWidth = 12 - k * 4;
+      ctx.stroke();
+
+      ctx.strokeStyle = `hsla(${hue},100%,72%,${alpha * (far ? 0.35 : 0.62)})`;
+      ctx.lineWidth = 2.2 - k * 0.8;
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255,255,255,${alpha * (far ? 0.18 : 0.32)})`;
+      ctx.lineWidth = 0.82;
+      ctx.stroke();
+
+      if (k > 0.55) {
+        ctx.fillStyle = `hsla(${hue},100%,84%,${alpha * 0.55})`;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 1.35 + (1 - k) * 1.7, 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawTail(t, elapsed, alpha) {
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    const count = 7;
+    for (let j = 0; j < count; j++) {
+      const off = j - (count - 1) / 2;
+      const wave = Math.sin((t - 8.0) * 4.0 + j * 0.82) * 10;
+
+      const startX = -88 - Math.abs(off) * 2;
+      const startY = 5 + off * 4;
+      const c1x = -145 + wave * 0.5;
+      const c1y = 25 + off * 12;
+      const c2x = -220 + wave;
+      const c2y = -10 + off * 26 + Math.sin((t - 8.0) * 3 + j) * 8;
+      const endX = -270 - Math.abs(off) * 8 + wave * 0.5;
+      const endY = 15 + off * 38;
+
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, endX, endY);
+
+      ctx.strokeStyle = `hsla(${195 + j * 18},100%,72%,${alpha * (0.06 + 0.04 * j)})`;
+      ctx.lineWidth = 10 - j * 0.8;
+      ctx.stroke();
+
+      ctx.strokeStyle = `hsla(${185 + j * 24},100%,82%,${alpha * 0.3})`;
+      ctx.lineWidth = 1.45;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawBody(alpha) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(-112, 10);
+    ctx.bezierCurveTo(-60, -28, 15, 20, 75, -8);
+    ctx.bezierCurveTo(91, -15, 103, -11, 112, -19);
+
+    ctx.strokeStyle = `rgba(100,230,255,${alpha * 0.18})`;
+    ctx.lineWidth = 16;
+    ctx.stroke();
+
+    const grad = ctx.createLinearGradient(-120, 0, 112, 0);
+    grad.addColorStop(0, `rgba(70,180,255,${alpha * 0.24})`);
+    grad.addColorStop(0.45, `rgba(90,240,255,${alpha * 0.76})`);
+    grad.addColorStop(0.75, `rgba(255,110,230,${alpha * 0.82})`);
+    grad.addColorStop(1, `rgba(255,230,140,${alpha * 0.92})`);
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 5.2;
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.82})`;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    ctx.fillStyle = `rgba(255,110,220,${alpha * 0.45})`;
+    ctx.beginPath();
+    ctx.arc(88, -13, 12, 0, TAU);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(255,255,235,${alpha * 0.96})`;
+    ctx.beginPath();
+    ctx.arc(88, -13, 5.6, 0, TAU);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(255,255,255,${alpha * 0.95})`;
+    ctx.beginPath();
+    ctx.arc(89.5, -14.2, 1.9, 0, TAU);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(95, -14);
+    ctx.lineTo(118, -19);
+    ctx.lineTo(98, -8);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255,220,120,${alpha * 0.9})`;
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawSparkles(t, elapsed, alpha) {
+    ctx.save();
+    for (let i = 0; i < 54; i++) {
+      const r1 = hash(i + 7200);
+      const r2 = hash(i + 7300);
+      const r3 = hash(i + 7400);
+
+      const ang = elapsed * (0.6 + r1 * 1.4) + i * 2.399;
+      const rad = 18 + r2 * 142;
+      const x = Math.cos(ang) * rad * 1.55 - 28;
+      const y = Math.sin(ang) * rad * 0.8;
+      const tw = 0.5 + 0.5 * Math.sin(elapsed * 3.2 + i * 1.13);
+      const a = alpha * (0.1 + 0.42 * r3) * tw;
+
+      ctx.fillStyle = `hsla(${180 + r1 * 120},100%,80%,${a})`;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.5, 1.5 * r3), 0, TAU);
+     
